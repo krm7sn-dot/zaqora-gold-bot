@@ -145,10 +145,8 @@ def get_hidden_market_sentiment() -> str:
     if (now - _HEADLINES_CACHE["ts"]) < 900:
         return _HEADLINES_CACHE["sentiment"]
     feeds = [
-        "https://fxstreet.com",
-        "https://investing.com",
-        "https://investing.com",
-        "https://cnbc.com",
+        "https://google.com",
+        "https://google.com",
     ]
     bull_hits, bear_hits = 0, 0
     for feed_url in feeds:
@@ -328,18 +326,28 @@ def get_live_news_alerts() -> list:
         actual = (ev.get("actual") or "").strip()
         forecast = (ev.get("forecast") or "").strip() or "-"
         previous = (ev.get("previous") or "").strip() or "-"
-        if actual and -60 <= diff_mins <= 5 and ev_id not in _SENT_ACTUAL_ALERTS:
+        if -5 <= diff_mins <= 0.2 and ev_id not in _SENT_ACTUAL_ALERTS:
             _SENT_ACTUAL_ALERTS.add(ev_id)
-            verdict = evaluate_news_impact(title_en, actual, forecast)
-            msg = (
-                f"🚨 عاجل صدر الآن :\n\n"
-                f"⚠️ أمريكا - 🇺🇸\n"
-                f"{imp_dot} {title_ar}\n\n"
-                f"➖ السابق : {previous}\n"
-                f"➖ التقدير : {forecast}\n"
-                f"◼️ الحالي : {actual}\n\n"
-                f"⬅️ النتيجة : {verdict}"
-            )
+            if actual:
+                verdict = evaluate_news_impact(title_en, actual, forecast)
+                msg = (
+                    f"🚨 عاجل صدر الآن :\n\n"
+                    f"⚠️ أمريكا - 🇺🇸\n"
+                    f"{imp_dot} {title_ar}\n\n"
+                    f"➖ السابق : {previous}\n"
+                    f"➖ التقدير : {forecast}\n"
+                    f"◼️ الحالي : {actual}\n\n"
+                    f"⬅️ النتيجة : {verdict}"
+                )
+            else:
+                msg = (
+                    f"🚨 صدر الآن موعد الخبر :\n\n"
+                    f"⚠️ أمريكا - 🇺🇸\n"
+                    f"{imp_dot} {title_ar}\n\n"
+                    f"➖ السابق : {previous}\n"
+                    f"➖ التقدير : {forecast}\n\n"
+                    f"⚡ راقب سيولة الذهب الآن!"
+                )
             alerts.append(msg)
     return alerts
 
@@ -391,10 +399,8 @@ def get_breaking_gold_news() -> list:
     _LAST_RSS_CHECK["ts"] = now_ts
 
     feeds = [
-        "https://fxstreet.com",
-        "https://investing.com",
-        "https://investing.com",
-        "https://cnbc.com",
+        "https://google.com",
+        "https://google.com",
     ]
     gold_kw = [
         "gold", "xau", "fed", "powell", "fomc", "yield", "treasury",
