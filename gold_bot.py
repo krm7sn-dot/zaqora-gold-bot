@@ -320,8 +320,7 @@ def gold_reply_keyboard() -> ReplyKeyboardMarkup:
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     cid = update.effective_chat.id
-    await update.message.reply_text(
-        "🥇 **أهلاً بك في بوت قناص الذهب (Zaqora XAU/USD)**\n\n"
+    await update.message.reply_text("Welcome to Zaqora", reply_markup=gold_reply_keyboard())**\n\n"
         "جميع الفريمات متاحة الآن من الدقيقة حتى الشهري بالمحرك الإمبراطوري الكامل:",
         reply_markup=gold_reply_keyboard(),
         parse_mode="Markdown"
