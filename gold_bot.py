@@ -245,15 +245,33 @@ async def auto_scanner_loop(app):
         if not SUBSCRIBERS:
             continue
         try:
-            sig, report = await asyncio.to_thread(analyze_gold, "5m")
+            # 1. فلتر التوقيت (جلسات لندن ونيويورك بتوقيت أربيل/بغداد: 09:30 ص - 11:30 م)
+            baghdad_now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=3)))
+            hm = baghdad_now.hour * 60 + baghdad_now.minute
+            if hm < (9 * 60 + 30) or hm > (23 * 60 + 30):
+                continue
+
+            # 2. فلتر الحماية من الأخبار الحمراء (قبل وبعد الخبر بـ 20 دقيقة)
+            news_chk = await asyncio.to_thread(check_gold_news_status, 20)
+            if news_chk.get("danger"):
+                continue
+
+            # 3. شرط توافق فريمين معاً (5m + 15m)
+            sig_5m, rep_5m = await asyncio.to_thread(analyze_gold, "5m")
+            if sig_5m not in ("CALL", "PUT"):
+                continue
+            sig_15m, _ = await asyncio.to_thread(analyze_gold, "15m")
+            if sig_5m != sig_15m:
+                continue
+
             now = time.monotonic()
-            if sig in ("CALL", "PUT") and (sig != LAST_ALERT_SIG["sig"] or (now - LAST_ALERT_SIG["ts"]) > 600):
-                LAST_ALERT_SIG["sig"] = sig
+            if sig_5m != LAST_ALERT_SIG["sig"] or (now - LAST_ALERT_SIG["ts"]) > 1500:
+                LAST_ALERT_SIG["sig"] = sig_5m
                 LAST_ALERT_SIG["ts"] = now
-                alert_text = "🚨 **تنبيه رادار الذهب التلقائي!**\n\n" + report
+                alert_text = "**🚨 رادار القناص (توافق 5m + 15m)**\n\n" + rep_5m
                 for cid in list(SUBSCRIBERS):
                     try:
-                        await send_signal_with_sticker(app.bot, cid, sig, alert_text)
+                        await send_signal_with_sticker(app.bot, cid, sig_5m, alert_text)
                     except Exception:
                         pass
         except Exception:
