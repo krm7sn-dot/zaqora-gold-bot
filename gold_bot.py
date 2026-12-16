@@ -217,6 +217,32 @@ async def send_signal_with_sticker(bot, chat_id: int, sig: str, report: str):
 PENDING_MEDIA = {}
 
 async def save_custom_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.message and update.message.text:
+        cid = update.effective_chat.id
+        t = update.message.text.strip()
+        if t == "📰 أخبار أربيل":
+            await update.message.reply_text("📰 جاري جلب أخبار الذهب بتوقيت أربيل...", reply_markup=gold_reply_keyboard())
+            try:
+                digest = await asyncio.to_thread(build_full_news_digest)
+                await context.bot.send_message(chat_id=cid, text=digest.replace("**", "").replace("`", ""), reply_markup=gold_reply_keyboard())
+            except Exception as e:
+                await context.bot.send_message(chat_id=cid, text=f"⚠️ {e}", reply_markup=gold_reply_keyboard())
+            return
+        if t == "🔔 رادار Killzones":
+            if cid in SUBSCRIBERS:
+                SUBSCRIBERS.remove(cid)
+                await update.message.reply_text("🔕 تم إيقاف الرادار.", reply_markup=gold_reply_keyboard())
+            else:
+                SUBSCRIBERS.add(cid)
+                await update.message.reply_text("✅ تم تفعيل رادار Killzones!", reply_markup=gold_reply_keyboard())
+            return
+        tf_map = {"⚡ 1m Scalp": "scalp", "1m": "1m", "5m": "5m", "15m": "15m", "30m": "30m", "1H": "1h", "4H": "4h", "1D": "1d", "1W": "1w", "1M": "1M"}
+        if t in tf_map:
+            await update.message.reply_text(f"🔍 جاري تحليل الذهب ({t})...", reply_markup=gold_reply_keyboard())
+            sig, report = await asyncio.to_thread(analyze_gold, tf_map[t])
+            await send_signal_with_sticker(context.bot, cid, sig, report)
+            return
+
     cid = update.effective_chat.id
     msg = update.message
     if msg.text and msg.text.strip().upper() in ("CALL", "PUT", "WAIT"):
