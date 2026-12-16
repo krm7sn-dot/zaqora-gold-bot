@@ -145,8 +145,8 @@ def get_hidden_market_sentiment() -> str:
     if (now - _HEADLINES_CACHE["ts"]) < 900:
         return _HEADLINES_CACHE["sentiment"]
     feeds = [
-        "https://https://google.com",
-        "https://https://google.com",
+        "https://news.google.com/rss/search?q=gold+price+OR+XAUUSD+OR+treasury+yields+when:4h&hl=en-US&gl=US&ceid=US:en",
+        "https://news.google.com/rss/search?q=federal+reserve+OR+interest+rate+OR+US+dollar+when:4h&hl=en-US&gl=US&ceid=US:en",
     ]
     bull_hits, bear_hits = 0, 0
     for feed_url in feeds:
@@ -399,8 +399,8 @@ def get_breaking_gold_news() -> list:
     _LAST_RSS_CHECK["ts"] = now_ts
 
     feeds = [
-        "https://https://google.com",
-        "https://https://google.com",
+        "https://news.google.com/rss/search?q=gold+price+OR+XAUUSD+OR+treasury+yields+when:4h&hl=en-US&gl=US&ceid=US:en",
+        "https://news.google.com/rss/search?q=federal+reserve+OR+interest+rate+OR+US+dollar+when:4h&hl=en-US&gl=US&ceid=US:en",
     ]
     gold_kw = [
         "gold", "xau", "fed", "powell", "fomc", "yield", "treasury",
