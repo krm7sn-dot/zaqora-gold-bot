@@ -342,6 +342,8 @@ def gold_reply_keyboard() -> ReplyKeyboardMarkup:
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if update.effective_chat:
         SUBSCRIBERS.add(update.effective_chat.id); save_subs(SUBSCRIBERS)
+    if update.effective_chat:
+        SUBSCRIBERS.add(update.effective_chat.id); save_subs(SUBSCRIBERS)
     await update.message.reply_text("Welcome to Zaqora", reply_markup=gold_reply_keyboard())
 
 async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
