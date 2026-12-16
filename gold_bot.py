@@ -245,10 +245,12 @@ async def auto_scanner_loop(app):
         if not SUBSCRIBERS:
             continue
         try:
-            # 1. فلتر التوقيت (جلسات لندن ونيويورك بتوقيت أربيل/بغداد: 09:30 ص - 11:30 م)
+            # 1. فلتر ساعات الذروة فقط (Killzones بتوقيت أربيل/بغداد: 10:00-13:30 و 15:30-20:30)
             baghdad_now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=3)))
             hm = baghdad_now.hour * 60 + baghdad_now.minute
-            if hm < (9 * 60 + 30) or hm > (23 * 60 + 30):
+            in_london_kz = (10 * 60) <= hm <= (13 * 60 + 30)
+            in_ny_kz = (15 * 60 + 30) <= hm <= (20 * 60 + 30)
+            if not (in_london_kz or in_ny_kz):
                 continue
 
             # 2. فلتر الحماية من الأخبار الحمراء (قبل وبعد الخبر بـ 20 دقيقة)
