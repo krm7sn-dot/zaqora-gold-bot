@@ -282,12 +282,21 @@ async def auto_scanner_loop(app):
 async def post_init(app):
     asyncio.create_task(auto_scanner_loop(app))
 
+def gold_reply_keyboard() -> ReplyKeyboardMarkup:
+    rows = [
+        ["⚡ 1m Scalp"],
+        ["1m", "5m", "15m", "30m"],
+        ["1H", "4H", "1D", "1W", "1M"],
+        ["📰 أخبار أربيل", "🔔 رادار Killzones"],
+    ]
+    return ReplyKeyboardMarkup(rows, resize_keyboard=True, is_persistent=True)
+
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     cid = update.effective_chat.id
     await update.message.reply_text(
         "🥇 **أهلاً بك في بوت قناص الذهب (Zaqora XAU/USD)**\n\n"
         "جميع الفريمات متاحة الآن من الدقيقة حتى الشهري بالمحرك الإمبراطوري الكامل:",
-        reply_markup=main_menu(cid),
+        reply_markup=gold_reply_keyboard(),
         parse_mode="Markdown"
     )
 
@@ -300,9 +309,9 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         try:
             digest = await asyncio.to_thread(build_full_news_digest)
             clean_digest = digest.replace("**", "").replace("`", "")
-            await context.bot.send_message(chat_id=cid, text=clean_digest, reply_markup=main_menu(cid))
+            await context.bot.send_message(chat_id=cid, text=clean_digest, reply_markup=gold_reply_keyboard())
         except Exception as e:
-            await context.bot.send_message(chat_id=cid, text=f"⚠️ تعذر جلب الأخبار حالياً: {e}", reply_markup=main_menu(cid))
+            await context.bot.send_message(chat_id=cid, text=f"⚠️ تعذر جلب الأخبار حالياً: {e}", reply_markup=gold_reply_keyboard())
         return
 
     if query.data == "toggle_radar":
@@ -312,7 +321,7 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         else:
             SUBSCRIBERS.add(cid)
             await query.answer("✅ تم تفعيل رادار الذهب التلقائي!")
-        await query.message.edit_reply_markup(reply_markup=main_menu(cid))
+        await query.message.edit_reply_markup(reply_markup=gold_reply_keyboard())
         return
 
     await query.answer("جاري تحليل الذهب...")
