@@ -257,7 +257,7 @@ async def save_custom_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 SUBSCRIBERS.add(cid); save_subs(SUBSCRIBERS)
                 await update.message.reply_text("✅ تم تفعيل رادار Killzones!", reply_markup=gold_reply_keyboard())
             return
-        tf_map = {"⚡ 1m Scalp": "scalp", "1m": "1m", "5m": "5m", "15m": "15m", "30m": "30m", "1H": "1h", "4H": "4h", "1D": "1d", "1W": "1w", "1M": "1M"}
+        tf_map = {"⚡ 1m Scalp": "scalp", "1m": "1m", "5m": "5m", "15m": "15m", "30m": "30m", "1H": "1h", "1h": "1h", "4H": "4h", "4h": "4h", "1D": "1d", "1d": "1d", "1W": "1w", "1w": "1w", "1M": "1M"}
         if t in tf_map:
             sig, report = await asyncio.to_thread(analyze_gold, tf_map[t])
             await send_signal_with_sticker(context.bot, cid, sig, report)
