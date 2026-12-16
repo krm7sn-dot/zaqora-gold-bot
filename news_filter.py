@@ -295,7 +295,7 @@ def get_live_news_alerts() -> list:
 
     for ev in events:
         impact = ev.get("impact", "")
-        if impact not in ("High", "Medium"):
+        if impact not in ("High", "Medium", "Low"):
             continue
         dt_str = ev.get("date", "")
         title_en = ev.get("title", "")
@@ -309,7 +309,7 @@ def get_live_news_alerts() -> list:
         diff_mins = (ev_utc - now_utc).total_seconds() / 60.0
         title_ar = translate_title(title_en)
         ev_id = f"{today_str}_{title_en}_{ev_baghdad.strftime('%H:%M')}"
-        imp_dot = "🔴" if impact == "High" else "🟠"
+        imp_dot = "🔴" if impact == "High" else ("🟠" if impact == "Medium" else "🟡")
 
         # 1. تنبيه قبل الخبر بـ 5 دقائق (بين دقيقة و 6 دقائق قبل الموعد)
         if 0.5 <= diff_mins <= 6.0 and ev_id not in _SENT_PRE_ALERTS:
@@ -511,7 +511,7 @@ def get_zaqora_exclusive_calendar() -> list:
 
     for ev in events:
         impact = ev.get("impact", "")
-        if impact not in ("High", "Medium"):
+        if impact not in ("High", "Medium", "Low"):
             continue
         dt_str = ev.get("date", "")
         title_en = ev.get("title", "")
@@ -525,7 +525,7 @@ def get_zaqora_exclusive_calendar() -> list:
         ev_baghdad = ev_utc + datetime.timedelta(hours=3)
         diff_mins = (ev_utc - now_utc).total_seconds() / 60.0
         title_ar = translate_title(title_en)
-        imp_dot = "🔴" if impact == "High" else "🟠"
+        imp_dot = "🔴" if impact == "High" else ("🟠" if impact == "Medium" else "🟡")
         base_id = f"cal_{today_str}_{title_en}_{ev_baghdad.strftime('%H:%M')}"
 
         # 1. تحذير حصري قبل الخبر بـ 5 دقائق بتوقيت أربيل
