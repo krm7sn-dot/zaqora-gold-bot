@@ -144,7 +144,12 @@ def get_hidden_market_sentiment() -> str:
     now = time.monotonic()
     if (now - _HEADLINES_CACHE["ts"]) < 900:
         return _HEADLINES_CACHE["sentiment"]
-    feeds = ["https://www.kitco." + "com/rss/category/commodities/gold", "https://feeds.bloomberg." + "com/markets/news.rss", "https://www.investing." + "com/rss/news_285.rss"]
+    feeds = [
+        "https://fxstreet.com",
+        "https://investing.com",
+        "https://investing.com",
+        "https://cnbc.com",
+    ]
     bull_hits, bear_hits = 0, 0
     for feed_url in feeds:
         try:
