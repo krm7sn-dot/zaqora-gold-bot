@@ -200,7 +200,7 @@ async def send_signal_with_sticker(bot, chat_id: int, sig: str, report: str):
     if os.path.exists(img_path):
         try:
             with open(img_path, "rb") as photo:
-                await bot.send_photo(chat_id=chat_id, photo=photo, reply_markup=main_menu(chat_id))
+                await bot.send_photo(chat_id=chat_id, photo=photo, reply_markup=gold_reply_keyboard())
             return
         except Exception:
             pass
@@ -208,11 +208,11 @@ async def send_signal_with_sticker(bot, chat_id: int, sig: str, report: str):
     st_id = pick_sticker(sig)
     if st_id:
         try:
-            await bot.send_sticker(chat_id=chat_id, sticker=st_id, reply_markup=main_menu(chat_id))
+            await bot.send_sticker(chat_id=chat_id, sticker=st_id, reply_markup=gold_reply_keyboard())
             return
         except Exception:
             pass
-    await bot.send_message(chat_id=chat_id, text=report, reply_markup=main_menu(chat_id))
+    await bot.send_message(chat_id=chat_id, text=report, reply_markup=gold_reply_keyboard())
 
 PENDING_MEDIA = {}
 
