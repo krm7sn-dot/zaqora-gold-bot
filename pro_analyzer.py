@@ -340,15 +340,25 @@ class MegaMarketAnalyzer:
         # زخم الشراء/البيع اللحظي في آخر 3 شموع
         vp = self.analyze_volume_profile_and_delta(lookback=20, bins=12)
 
+        # حساب الذيول والنماذج اللحظية السريعة (صفقات أقل من 30 ثانية)
+        upper_wick = live_h - max(live_o, live_c)
+        lower_wick = min(live_o, live_c) - live_l
+        bull_engulf = (live_c > live_o and prev_c < prev_o and live_c >= prev_o and live_o <= prev_c)
+        bear_engulf = (live_c < live_o and prev_c > prev_o and live_c <= prev_o and live_o >= prev_c)
+        bull_wick = (lower_wick / live_range >= 0.55 and live_c >= live_o and live_c > ema5[-1])
+        bear_wick = (upper_wick / live_range >= 0.55 and live_c <= live_o and live_c < ema5[-1])
+        bull_impulse = (live_c > live_o and live_body_ratio >= 0.60 and live_c > ema5[-1])
+        bear_impulse = (live_c < live_o and live_body_ratio >= 0.60 and live_c < ema5[-1])
+
         # شروط الشراء السريع (CALL Scalping)
-        bull_live = (live_c > live_o and live_body_ratio >= 0.55 and live_c > prev_h)
+        bull_live = (live_c > live_o and live_body_ratio >= 0.55 and live_c > prev_h) or bull_impulse or bull_engulf or bull_wick
         bull_closed = (prev_c > prev_o and prev_body_ratio >= 0.55 and prev_c > micro_high)
-        bull_trend = (ema5[-1] > ema13[-1] and live_c > ema5[-1])
+        bull_trend = (live_c > ema5[-1])
 
         # شروط البيع السريع (PUT Scalping)
-        bear_live = (live_c < live_o and live_body_ratio >= 0.55 and live_c < prev_l)
+        bear_live = (live_c < live_o and live_body_ratio >= 0.55 and live_c < prev_l) or bear_impulse or bear_engulf or bear_wick
         bear_closed = (prev_c < prev_o and prev_body_ratio >= 0.55 and prev_c < micro_low)
-        bear_trend = (ema5[-1] < ema13[-1] and live_c < ema5[-1])
+        bear_trend = (live_c < ema5[-1])
 
         if bull_trend and (bull_live or bull_closed) and vp["delta_bias"] != "SELL_MOMENTUM":
             conf = 88 if (bull_live and vol_spike) else 76
