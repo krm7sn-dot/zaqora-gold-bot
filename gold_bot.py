@@ -46,7 +46,20 @@ def pick_sticker(sig: str):
 
 _CACHE = {}
 _HTF_CACHE = {}
-SUBSCRIBERS = set()
+SUBS_PATH = os.path.expanduser("~/gold_bot/subscribers.json")
+def load_subs() -> set:
+    try:
+        return set(json.load(open(SUBS_PATH, encoding="utf-8"))) if os.path.exists(SUBS_PATH) else set()
+    except Exception:
+        return set()
+def save_subs(s: set) -> None:
+    try:
+        json.dump(list(s), open(SUBS_PATH, "w", encoding="utf-8"))
+    except Exception:
+        pass
+SUBSCRIBERS = load_subs()
+LAST_NEWS_ALERT = {"key": "", "morning_day": ""}
+
 LAST_ALERT_SIG = {"sig": "WAIT", "ts": 0.0}
 
 TF_CONFIG = {
@@ -238,10 +251,10 @@ async def save_custom_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         if t == "🔔 رادار Killzones":
             if cid in SUBSCRIBERS:
-                SUBSCRIBERS.remove(cid)
+                SUBSCRIBERS.remove(cid); save_subs(SUBSCRIBERS)
                 await update.message.reply_text("🔕 تم إيقاف الرادار.", reply_markup=gold_reply_keyboard())
             else:
-                SUBSCRIBERS.add(cid)
+                SUBSCRIBERS.add(cid); save_subs(SUBSCRIBERS)
                 await update.message.reply_text("✅ تم تفعيل رادار Killzones!", reply_markup=gold_reply_keyboard())
             return
         tf_map = {"⚡ 1m Scalp": "scalp", "1m": "1m", "5m": "5m", "15m": "15m", "30m": "30m", "1H": "1h", "4H": "4h", "1D": "1d", "1W": "1w", "1M": "1M"}
@@ -327,6 +340,8 @@ def gold_reply_keyboard() -> ReplyKeyboardMarkup:
     return ReplyKeyboardMarkup(rows, resize_keyboard=True, is_persistent=True)
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if update.effective_chat:
+        SUBSCRIBERS.add(update.effective_chat.id); save_subs(SUBSCRIBERS)
     await update.message.reply_text("Welcome to Zaqora", reply_markup=gold_reply_keyboard())
 
 async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -345,10 +360,10 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if query.data == "toggle_radar":
         if cid in SUBSCRIBERS:
-            SUBSCRIBERS.remove(cid)
+            SUBSCRIBERS.remove(cid); save_subs(SUBSCRIBERS)
             await query.answer("تم إيقاف الرادار التلقائي")
         else:
-            SUBSCRIBERS.add(cid)
+            SUBSCRIBERS.add(cid); save_subs(SUBSCRIBERS)
             await query.answer("✅ تم تفعيل رادار الذهب التلقائي!")
         await query.message.edit_reply_markup(reply_markup=gold_reply_keyboard())
         return
