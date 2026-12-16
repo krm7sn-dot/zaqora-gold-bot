@@ -238,7 +238,6 @@ async def save_custom_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         tf_map = {"⚡ 1m Scalp": "scalp", "1m": "1m", "5m": "5m", "15m": "15m", "30m": "30m", "1H": "1h", "4H": "4h", "1D": "1d", "1W": "1w", "1M": "1M"}
         if t in tf_map:
-            await update.message.reply_text(f"🔍 جاري تحليل الذهب ({t})...", reply_markup=gold_reply_keyboard())
             sig, report = await asyncio.to_thread(analyze_gold, tf_map[t])
             await send_signal_with_sticker(context.bot, cid, sig, report)
             return
