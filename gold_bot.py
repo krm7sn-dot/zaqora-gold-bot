@@ -217,6 +217,13 @@ async def send_signal_with_sticker(bot, chat_id: int, sig: str, report: str):
 PENDING_MEDIA = {}
 
 async def save_custom_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.message and update.message.sticker:
+        sid = update.message.sticker.file_id
+        stickers["WAIT"] = sid
+        save_stickers(stickers)
+        await update.message.reply_text("✅ تم حفظ ملصق WAIT الشفاف بنجاح!", reply_markup=gold_reply_keyboard())
+        return
+
     if update.message and update.message.text:
         cid = update.effective_chat.id
         t = update.message.text.strip()
