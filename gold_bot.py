@@ -10,7 +10,7 @@ from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ApplicationBuilder, CommandHandler, CallbackQueryHandler, MessageHandler, filters, ContextTypes
 from pro_analyzer import MegaMarketAnalyzer
 from gold_ultra_engine import GoldUltraEngine
-from news_filter import check_gold_news_status, build_full_news_digest
+from news_filter import check_gold_news_status, build_full_news_digest, get_live_news_alerts
 
 def load_env(path):
     if os.path.exists(path):
@@ -335,7 +335,7 @@ def gold_reply_keyboard() -> ReplyKeyboardMarkup:
         ["1m", "5m", "15m"],
         ["30m", "1H", "4H"],
         ["1D", "1W", "1M"],
-        ["📰 أخبار أربيل", "🔔 رادار Killzones"],
+        ["🔔 رادار Killzones"],
     ]
     return ReplyKeyboardMarkup(rows, resize_keyboard=True, is_persistent=True)
 

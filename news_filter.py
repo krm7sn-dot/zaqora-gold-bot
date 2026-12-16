@@ -265,3 +265,74 @@ def build_full_news_digest() -> str:
         "",
         rtl(f"🚦 الحالة: {cal['message']}")
     ])
+
+_SENT_PRE_ALERTS = set()
+_SENT_ACTUAL_ALERTS = set()
+
+def get_live_news_alerts() -> list:
+    alerts = []
+    now_utc = datetime.datetime.now(datetime.timezone.utc)
+    now_baghdad = now_utc + datetime.timedelta(hours=3)
+    today_str = now_baghdad.strftime("%Y-%m-%d")
+    events = fetch_usd_calendar(force_fresh=False)
+    # تحديث سريع كل 45 ثانية عند اقتراب موعد أي خبر
+    for ev in events:
+        dt_str = ev.get("date", "")
+        if not dt_str:
+            continue
+        try:
+            ev_utc = datetime.datetime.fromisoformat(dt_str)
+            diff_mins = (ev_utc - now_utc).total_seconds() / 60.0
+            if -10 <= diff_mins <= 6:
+                events = fetch_usd_calendar(force_fresh=True)
+                break
+        except Exception:
+            continue
+
+    for ev in events:
+        impact = ev.get("impact", "")
+        if impact not in ("High", "Medium"):
+            continue
+        dt_str = ev.get("date", "")
+        title_en = ev.get("title", "")
+        if not dt_str or not title_en:
+            continue
+        try:
+            ev_utc = datetime.datetime.fromisoformat(dt_str)
+        except Exception:
+            continue
+        ev_baghdad = ev_utc + datetime.timedelta(hours=3)
+        diff_mins = (ev_utc - now_utc).total_seconds() / 60.0
+        title_ar = translate_title(title_en)
+        ev_id = f"{today_str}_{title_en}_{ev_baghdad.strftime('%H:%M')}"
+        imp_dot = "🔴" if impact == "High" else "🟠"
+
+        # 1. تنبيه قبل الخبر بـ 5 دقائق (بين دقيقة و 6 دقائق قبل الموعد)
+        if 0.5 <= diff_mins <= 6.0 and ev_id not in _SENT_PRE_ALERTS:
+            _SENT_PRE_ALERTS.add(ev_id)
+            mins_left = max(1, int(round(diff_mins)))
+            msg = (
+                f"🔴 #تنبيه :\n\n"
+                f"• أخبار الدولار الأمريكي المهمة بعد {mins_left} دقائق .. 🇺🇸\n"
+                f"{imp_dot} {title_ar} (الساعة {ev_baghdad.strftime('%H:%M')} بتوقيت أربيل)"
+            )
+            alerts.append(msg)
+
+        # 2. إشعار لحظة صدور النتيجة الفعلية (actual)
+        actual = (ev.get("actual") or "").strip()
+        forecast = (ev.get("forecast") or "").strip() or "-"
+        previous = (ev.get("previous") or "").strip() or "-"
+        if actual and -60 <= diff_mins <= 5 and ev_id not in _SENT_ACTUAL_ALERTS:
+            _SENT_ACTUAL_ALERTS.add(ev_id)
+            verdict = evaluate_news_impact(title_en, actual, forecast)
+            msg = (
+                f"🚨 عاجل صدر الآن :\n\n"
+                f"⚠️ أمريكا - 🇺🇸\n"
+                f"{imp_dot} {title_ar}\n\n"
+                f"➖ السابق : {previous}\n"
+                f"➖ التقدير : {forecast}\n"
+                f"◼️ الحالي : {actual}\n\n"
+                f"⬅️ النتيجة : {verdict}"
+            )
+            alerts.append(msg)
+    return alerts
