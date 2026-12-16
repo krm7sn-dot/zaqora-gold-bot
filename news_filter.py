@@ -389,6 +389,7 @@ def get_breaking_gold_news() -> list:
         "https://fxstreet.com",
         "https://investing.com",
         "https://investing.com",
+        "https://cnbc.com",
     ]
     gold_kw = [
         "gold", "xau", "fed", "powell", "fomc", "yield", "treasury",
