@@ -371,13 +371,16 @@ def _save_seen_breaking(items: list) -> None:
 def _tr_en_to_ar(text: str) -> str:
     try:
         q = urllib.parse.quote(text[:450])
-        u = "https://" + "translate" + "." + "googleapis" + "." + "com/translate_a/single?client=gtx&sl=en&tl=ar&dt=t&q=" + q
+        u = "https://" + "api" + "." + "mymemory" + "." + "translated" + "." + "net/get?q=" + q + "&langpair=en|ar"
         req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=6) as resp:
+        with urllib.request.urlopen(req, timeout=8) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-            return "".join(part[0] for part in data[0] if part[0])
-    except Exception:
-        return text
+            tr = data.get("responseData", {}).get("translatedText", "")
+            if tr and tr.lower() != text.lower():
+                return tr
+    except Exception as e:
+        print("TR_ERR:", e)
+    return text
 
 def _analyze_gold_headline(title_low: str) -> str:
     bullish_kw = ["gold rises", "gold gains", "gold surges", "gold jumps", "rate cut", "dovish", "inflation cools", "inflation slows", "yields fall", "yields drop", "dollar falls", "dollar weakens", "war", "attack", "tariff", "safe haven", "recession", "unemployment rises"]
