@@ -386,17 +386,31 @@ class GoldUltraEngine:
         except Exception:
             pass
 
+        try:
+            ict_chk = self.analyze_ict_smc_full()
+            vp_chk = self.analyze_volume_profile_full()
+            st_chk = str(ict_chk.get("structure", ""))
+            bp_chk = float(vp_chk.get("buy_pct", 50.0))
+            poc_chk = float(vp_chk.get("poc", curr))
+            if "BULL" in st_chk and bp_chk >= 68 and curr > poc_chk:
+                put_pts *= 0.4
+            elif "BEAR" in st_chk and bp_chk <= 32 and curr < poc_chk:
+                call_pts *= 0.4
+        except Exception:
+            pass
+
         total = call_pts + put_pts
         diff = abs(call_pts - put_pts)
-        if total < 2.0 or diff < 1.2:
+        raw_conf = int(round(50 + (diff / max(total, 0.1)) * 48))
+        if total < 2.5 or diff < 1.8 or raw_conf < 68:
             sig = "WAIT"
-            conf = 48
+            conf = min(65, raw_conf)
         elif call_pts > put_pts:
             sig = "CALL"
-            conf = min(96, max(58, int(round(50 + (diff / total) * 48))))
+            conf = min(96, raw_conf)
         else:
             sig = "PUT"
-            conf = min(96, max(58, int(round(50 + (diff / total) * 48))))
+            conf = min(96, raw_conf)
 
         if not notes:
             notes.append("⚖️ توازن في السيولة والمؤشرات (انتظار تأكيد الاتجاه)")
