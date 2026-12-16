@@ -1,0 +1,267 @@
+import os, re, json, time, datetime, urllib.parse, urllib.request
+import xml.etree.ElementTree as ET
+
+_CALENDAR_CACHE = {"ts": 0.0, "events": []}
+_HEADLINES_CACHE = {"ts": 0.0, "sentiment": "متوازن ⚖️"}
+_PRICE_SNAP_CACHE = {"ts": 0.0, "text": ""}
+
+BULLISH_WORDS = ["surge", "rally", "jump", "gain", "rise", "safe haven", "war", "conflict", "cut", "dovish", "inflation", "central bank", "buy", "record", "tension", "high", "bull"]
+BEARISH_WORDS = ["drop", "fall", "dip", "plunge", "decline", "hawkish", "hike", "strong dollar", "sell", "outflow", "retreat", "pressure", "down", "bear"]
+
+ARABIC_TITLES = {
+    "Core CPI m/m": "مؤشر أسعار المستهلكين الأساسي",
+    "CPI m/m": "مؤشر التضخم الشهري (CPI)",
+    "CPI y/y": "مؤشر التضخم السنوي (CPI)",
+    "Core PPI m/m": "مؤشر أسعار المنتجين الأساسي",
+    "PPI m/m": "مؤشر أسعار المنتجين (PPI)",
+    "Core PCE Price Index m/m": "مؤشر التضخم المفضل للفيدرالي (PCE)",
+    "Non-Farm Employment Change": "تقرير الوظائف غير الزراعية (NFP)",
+    "Unemployment Rate": "معدل البطالة الأمريكي",
+    "Unemployment Claims": "طلبات إعانة البطالة الأسبوعية",
+    "Federal Funds Rate": "قرار الفائدة الفيدرالية الأمريكية",
+    "FOMC Statement": "بيان الاحتياطي الفيدرالي",
+    "FOMC Press Conference": "المؤتمر الصحفي للفيدرالي",
+    "Core Retail Sales m/m": "مبيعات التجزئة الأساسية",
+    "Retail Sales m/m": "مبيعات التجزئة",
+    "Advance GDP q/q": "الناتج المحلي الإجمالي",
+    "ISM Manufacturing PMI": "مؤشر مديري المشتريات الصناعي",
+    "ISM Services PMI": "مؤشر مديري المشتريات الخدمي",
+    "ADP Non-Farm Employment Change": "وظائف القطاع الخاص (ADP)",
+    "JOLTS Job Openings": "فرص العمل المتاحة (JOLTS)",
+    "Philly Fed Manufacturing Index": "مؤشر فيلادلفيا الصناعي",
+    "Empire State Manufacturing Index": "مؤشر إمباير ستيت الصناعي",
+    "Revised UoM Consumer Sentiment": "ثقة المستهلك (جامعة ميشيغان)",
+    "Prelim UoM Consumer Sentiment": "ثقة المستهلك الأولي (ميشيغان)",
+    "Revised UoM Inflation Expectations": "توقعات التضخم (ميشيغان)",
+    "Prelim UoM Inflation Expectations": "توقعات التضخم الأولية",
+    "CB Consumer Confidence": "مؤشر ثقة المستهلك (CB)",
+    "Building Permits": "تصاريح البناء الأمريكية",
+    "Existing Home Sales": "مبيعات المنازل القائمة",
+    "New Home Sales": "مبيعات المنازل الجديدة",
+    "Industrial Production m/m": "الإنتاج الصناعي الأمريكي",
+    "Flash Manufacturing PMI": "مؤشر مديري المشتريات الصناعي",
+    "Flash Services PMI": "مؤشر مديري المشتريات الخدمي",
+}
+
+INVERSE_EVENTS = ["unemployment", "jobless", "claims"]
+NUM_EMOJIS = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟"]
+
+def rtl(line: str) -> str:
+    return f"\u200f{line}"
+
+def ltr(val: str) -> str:
+    return f"\u200e{val}\u200e"
+
+def translate_title(en_title: str) -> str:
+    for k, v in ARABIC_TITLES.items():
+        if k.lower() == en_title.strip().lower():
+            return v
+    return en_title
+
+def _parse_num(val_str: str):
+    if not val_str: return None
+    cleaned = re.sub(r"[^0-9.\-]", "", str(val_str))
+    try: return float(cleaned)
+    except Exception: return None
+
+def evaluate_news_impact(title: str, actual_str: str, forecast_str: str) -> str:
+    act = _parse_num(actual_str)
+    fore = _parse_num(forecast_str)
+    if act is None or fore is None:
+        return "⏳ بانتظار الصدور"
+    is_inverse = any(w in title.lower() for w in INVERSE_EVENTS)
+    if act == fore:
+        return "⚖️ مطابق للتقدير (متوازن)"
+    usd_positive = (act > fore) if not is_inverse else (act < fore)
+    if usd_positive:
+        return "🟢 إيجابي للدولار / 🔴 سلبي للذهب"
+    return "🔴 سلبي للدولار / 🟢 إيجابي للذهب"
+
+def _format_ar_time(dt_baghdad: datetime.datetime) -> str:
+    period = "صباحاً" if dt_baghdad.hour < 12 else "مساءً"
+    return f"{ltr(dt_baghdad.strftime('%I:%M'))} {period}"
+
+def _format_remaining(mins: float) -> str:
+    total_m = max(1, int(round(mins)))
+    h, m = total_m // 60, total_m % 60
+    parts = ([f"{h} ساعة"] if h > 0 else []) + ([f"{m} دقيقة"] if m > 0 else [])
+    return " و ".join(parts) if parts else "أقل من دقيقة"
+
+def _get_td_key() -> str:
+    env_path = os.path.expanduser("~/gold_bot/.gold_env")
+    if os.path.exists(env_path):
+        with open(env_path, "r", encoding="utf-8") as f:
+            for line in f:
+                if line.strip().startswith("TD_API_KEY="):
+                    return line.split("=", 1)[1].strip().strip('"').strip("'")
+    return os.environ.get("TD_API_KEY", "")
+
+def get_gold_price_comparison() -> str:
+    now = time.monotonic()
+    if _PRICE_SNAP_CACHE["text"] and (now - _PRICE_SNAP_CACHE["ts"]) < 120:
+        return _PRICE_SNAP_CACHE["text"]
+    td_key = _get_td_key()
+    if not td_key: return ""
+    try:
+        api_base = "https://api." + "twelvedata.com" + "/time_series?"
+        params = urllib.parse.urlencode({"symbol": "XAU/USD", "interval": "1day", "outputsize": 3, "apikey": td_key, "timezone": "Asia/Baghdad"})
+        req = urllib.request.Request(api_base + params, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            vals = json.loads(resp.read().decode("utf-8")).get("values", [])
+        if len(vals) >= 2:
+            curr_p, prev_close = float(vals[0]["close"]), float(vals[1]["close"])
+            diff = curr_p - prev_close
+            pct = (diff / max(prev_close, 1.0)) * 100.0
+            arrow = "🟢" if diff >= 0 else "🔴"
+            txt = "\n".join([
+                rtl(f"💰 السعر: {ltr(f'{curr_p:.2f}')} {arrow}"),
+                rtl(f"📉 التغير: {ltr(f'{diff:+.2f}')} ({ltr(f'{pct:+.2f}%')})"),
+                rtl(f"🏁 إغلاق الأمس: {ltr(f'{prev_close:.2f}')}")
+            ])
+            _PRICE_SNAP_CACHE.update({"ts": now, "text": txt})
+            return txt
+    except Exception: pass
+    return ""
+
+def fetch_usd_calendar(force_fresh: bool = False) -> list[dict]:
+    now = time.monotonic()
+    ttl = 45 if force_fresh else 1800
+    if _CALENDAR_CACHE["events"] and (now - _CALENDAR_CACHE["ts"]) < ttl:
+        return _CALENDAR_CACHE["events"]
+    url = "https://nfs.faireconomy." + "media/ff_calendar_thisweek.json"
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        usd_events = [i for i in data if i.get("country") == "USD" and i.get("impact") in ("High", "Medium")]
+        _CALENDAR_CACHE.update({"ts": now, "events": usd_events})
+        return usd_events
+    except Exception:
+        return _CALENDAR_CACHE["events"]
+
+def get_hidden_market_sentiment() -> str:
+    now = time.monotonic()
+    if (now - _HEADLINES_CACHE["ts"]) < 900:
+        return _HEADLINES_CACHE["sentiment"]
+    feeds = ["https://www.kitco." + "com/rss/category/commodities/gold", "https://feeds.bloomberg." + "com/markets/news.rss", "https://www.investing." + "com/rss/news_285.rss"]
+    bull_hits, bear_hits = 0, 0
+    for feed_url in feeds:
+        try:
+            req = urllib.request.Request(feed_url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                root = ET.fromstring(resp.read())
+            for item in root.findall(".//item")[:8]:
+                t_el = item.find("title")
+                if t_el is not None and t_el.text:
+                    t_low = t_el.text.lower()
+                    if any(w in t_low for w in BULLISH_WORDS): bull_hits += 1
+                    if any(w in t_low for w in BEARISH_WORDS): bear_hits += 1
+        except Exception: continue
+    sentiment = "صاعد للذهب 🟢" if bull_hits > bear_hits + 1 else ("هابط للذهب 🔴" if bear_hits > bull_hits + 1 else "متوازن ⚖️")
+    _HEADLINES_CACHE.update({"ts": now, "sentiment": sentiment})
+    return sentiment
+
+def check_gold_news_status(danger_window_mins: int = 30) -> dict:
+    events = fetch_usd_calendar(force_fresh=False)
+    now_utc = datetime.datetime.now(datetime.timezone.utc)
+    baghdad_tz = datetime.timezone(datetime.timedelta(hours=3))
+    today_date = now_utc.astimezone(baghdad_tz).date()
+    today_events, danger_msg = [], None
+
+    for ev in events:
+        date_str, raw_title = ev.get("date", ""), ev.get("title", "")
+        if not date_str: continue
+        try:
+            ev_dt = datetime.datetime.fromisoformat(date_str).astimezone(datetime.timezone.utc)
+            ev_baghdad_dt = ev_dt.astimezone(baghdad_tz)
+            diff_mins = (ev_dt - now_utc).total_seconds() / 60.0
+            if ev_baghdad_dt.date() != today_date or diff_mins < -15: continue
+            ar_title = translate_title(raw_title)
+            ar_time = _format_ar_time(ev_baghdad_dt)
+            impact = ev.get("impact", "Medium")
+            prev_val = ltr(ev.get("previous")) if ev.get("previous") else "—"
+            fore_val = ltr(ev.get("forecast")) if ev.get("forecast") else "—"
+            raw_act = (ev.get("actual") or "").strip()
+            act_val = ltr(raw_act) if raw_act else "بانتظار الصدور"
+
+            if impact == "High" and -danger_window_mins <= diff_mins <= danger_window_mins and not danger_msg:
+                if diff_mins > 0:
+                    danger_msg = f"🚨 تنبيه : {ar_title} بعد {_format_remaining(diff_mins)} 🇺🇸"
+                else:
+                    res_inline = evaluate_news_impact(raw_title, raw_act, ev.get("forecast") or "")
+                    danger_msg = f"🟥 صدر الآن : {ar_title} ({act_val}) ← {res_inline}"
+
+            today_events.append({"dt": ev_baghdad_dt, "diff_mins": diff_mins, "impact": impact, "ar_time": ar_time, "ar_title": ar_title, "raw_title": raw_title, "prev": prev_val, "fore": fore_val, "act": act_val, "raw_act": raw_act, "raw_fore": ev.get("forecast") or ""})
+        except Exception: continue
+
+    today_events.sort(key=lambda x: x["dt"])
+    blocks = []
+    for idx, item in enumerate(today_events):
+        num = NUM_EMOJIS[idx] if idx < len(NUM_EMOJIS) else f"{idx+1}."
+        dot = "🔴" if item["impact"] == "High" else "🟠"
+        res_txt = evaluate_news_impact(item["raw_title"], item["raw_act"], item["raw_fore"])
+        blocks.append("\n".join([
+            rtl(f"{num} {item['ar_title']} {dot}"),
+            rtl(f"⏰ الوقت: {item['ar_time']}"),
+            rtl(f"• السابق: {item['prev']}"),
+            rtl(f"• التقدير: {item['fore']}"),
+            rtl(f"• الحالي: {item['act']}"),
+            rtl(f"🧭 النتيجة: {res_txt}")
+        ]))
+
+    today_list = ["\n\n".join(blocks)] if blocks else [rtl("✅ لا توجد بيانات اقتصادية مؤثرة لهذا اليوم.")]
+    up_high = [x for x in today_events if x["impact"] == "High" and x["diff_mins"] > 0]
+    next_str = danger_msg if danger_msg else (f"📰 القادم : {up_high[0]['ar_title']} ({up_high[0]['ar_time']}) | بعد {_format_remaining(up_high[0]['diff_mins'])}" if up_high else "📰 لا توجد بيانات حمراء متبقية اليوم")
+    return {"danger": bool(danger_msg), "message": danger_msg or "✅ الأجواء الإخبارية آمنة حالياً", "next_news": next_str, "today_list": today_list}
+
+def check_realtime_news_alerts(sent_registry: dict) -> list[str]:
+    events = fetch_usd_calendar(force_fresh=True)
+    now_utc = datetime.datetime.now(datetime.timezone.utc)
+    baghdad_tz = datetime.timezone(datetime.timedelta(hours=3))
+    alerts = []
+    for ev in events:
+        date_str, raw_title = ev.get("date", ""), ev.get("title", "")
+        if not date_str or not raw_title: continue
+        try:
+            ev_dt = datetime.datetime.fromisoformat(date_str).astimezone(datetime.timezone.utc)
+            diff_mins = (ev_dt - now_utc).total_seconds() / 60.0
+            ev_key, ar_title = f"{raw_title}_{date_str}", translate_title(raw_title)
+            ar_time = _format_ar_time(ev_dt.astimezone(baghdad_tz))
+            if 0.5 <= diff_mins <= 5.5 and f"PRE_{ev_key}" not in sent_registry:
+                sent_registry[f"PRE_{ev_key}"] = time.monotonic()
+                alerts.append("\n".join([rtl(f"⏳ تنبيه: {ar_title}"), rtl(f"⏰ التوقيت: {ar_time}"), rtl("🚨 متبقي أقل من 5 دقائق 🇺🇸")]))
+            act_val = (ev.get("actual") or "").strip()
+            if -15.0 <= diff_mins <= 1.0 and act_val and f"POST_{ev_key}" not in sent_registry:
+                sent_registry[f"POST_{ev_key}"] = time.monotonic()
+                prev_v = ltr(ev.get("previous")) if ev.get("previous") else "—"
+                fore_v = ltr(ev.get("forecast")) if ev.get("forecast") else "—"
+                res_txt = evaluate_news_impact(raw_title, act_val, ev.get("forecast") or "")
+                alerts.append("\n".join([
+                    rtl("🟥 صدر الآن | 🇺🇸 أمريكا"),
+                    rtl(f"⭕ {ar_title}"),
+                    "",
+                    rtl(f"• السابق: {prev_v}"),
+                    rtl(f"• التقدير: {fore_v}"),
+                    rtl(f"• الحالي: {ltr(act_val)}"),
+                    rtl(f"🧭 النتيجة: {res_txt}")
+                ]))
+        except Exception: continue
+    return alerts
+
+def build_full_news_digest() -> str:
+    cal = check_gold_news_status(30)
+    sentiment = get_hidden_market_sentiment()
+    price_box = get_gold_price_comparison()
+    today_str = "\n".join(cal["today_list"])
+    return "\n".join([
+        rtl("🌍 غرفة أخبار الذهب (XAU/USD)"),
+        "",
+        price_box,
+        rtl(f"🧠 المعنويات: {sentiment}"),
+        "",
+        rtl("📅 أجندة اليوم (توقيت أربيل/بغداد):"),
+        "",
+        today_str,
+        "",
+        rtl(f"🚦 الحالة: {cal['message']}")
+    ])
