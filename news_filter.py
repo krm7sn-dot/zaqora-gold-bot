@@ -371,8 +371,8 @@ def _save_seen_breaking(items: list) -> None:
 def _tr_en_to_ar(text: str) -> str:
     try:
         q = urllib.parse.quote(text[:450])
-        url = "https://" + "translate" + "." + "googleapis" + "." + "com/translate_a/single?client=gtx&sl=en&tl=ar&dt=t&q=" + q
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        u = "https://" + "translate" + "." + "googleapis" + "." + "com/translate_a/single?client=gtx&sl=en&tl=ar&dt=t&q=" + q
+        req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"})
         with urllib.request.urlopen(req, timeout=6) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             return "".join(part[0] for part in data[0] if part[0])
