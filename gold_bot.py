@@ -219,8 +219,9 @@ PENDING_MEDIA = {}
 async def save_custom_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.message and update.message.sticker:
         sid = update.message.sticker.file_id
-        stickers["WAIT"] = sid
-        save_stickers(stickers)
+        STICKERS["WAIT"] = sid
+        with open(STICKERS_PATH, "w", encoding="utf-8") as f:
+            json.dump(STICKERS, f, ensure_ascii=False, indent=2)
         await update.message.reply_text("✅ تم حفظ ملصق WAIT الشفاف بنجاح!", reply_markup=gold_reply_keyboard())
         return
 
