@@ -1,3 +1,4 @@
+import urllib.parse
 import os, re, json, time, datetime, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 
@@ -336,3 +337,113 @@ def get_live_news_alerts() -> list:
             )
             alerts.append(msg)
     return alerts
+
+import xml.etree.ElementTree as ET
+import html
+
+_SEEN_BREAKING_PATH = os.path.expanduser("~/gold_bot/seen_breaking.json")
+
+def _load_seen_breaking() -> list:
+    try:
+        return json.load(open(_SEEN_BREAKING_PATH, encoding="utf-8")) if os.path.exists(_SEEN_BREAKING_PATH) else []
+    except Exception:
+        return []
+
+def _save_seen_breaking(items: list) -> None:
+    try:
+        json.dump(items[-150:], open(_SEEN_BREAKING_PATH, "w", encoding="utf-8"))
+    except Exception:
+        pass
+
+def _tr_en_to_ar(text: str) -> str:
+    try:
+        q = urllib.parse.quote(text[:450])
+        url = f"https://googleapis.com{q}"
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            return "".join(part[0] for part in data[0] if part[0])
+    except Exception:
+        return text
+
+def _analyze_gold_headline(title_low: str) -> str:
+    bullish_kw = ["gold rises", "gold gains", "gold surges", "gold jumps", "rate cut", "dovish", "inflation cools", "inflation slows", "yields fall", "yields drop", "dollar falls", "dollar weakens", "war", "attack", "tariff", "safe haven", "recession", "unemployment rises"]
+    bearish_kw = ["gold falls", "gold drops", "gold slips", "gold slides", "rate hike", "hawkish", "yields rise", "yields surge", "yields climb", "treasury yields", "dollar rises", "dollar surges", "dollar strengthens", "hot inflation", "strong jobs", "hold rates", "higher for longer"]
+    for k in bullish_kw:
+        if k in title_low:
+            return "🟢 داعم لصعود الذهب 🥇"
+    for k in bearish_kw:
+        if k in title_low:
+            return "🔴 ضاغط لهبوط الذهب 📉"
+    return "⚡ خبر مؤثر — راقب حركة XAU/USD"
+
+_LAST_RSS_CHECK = {"ts": 0.0}
+
+def get_breaking_gold_news() -> list:
+    now_ts = time.time()
+    if now_ts - _LAST_RSS_CHECK["ts"] < 60:
+        return []
+    _LAST_RSS_CHECK["ts"] = now_ts
+
+    feeds = [
+        "https://fxstreet.com",
+        "https://investing.com",
+        "https://investing.com",
+    ]
+    gold_kw = [
+        "gold", "xau", "fed", "powell", "fomc", "yield", "treasury",
+        "inflation", "cpi", "pce", "interest rate", "rate cut", "rate hike",
+        "dollar", "dxy", "nonfarm", "nfp", "payroll", "geopolitical", "tariff"
+    ]
+    seen = _load_seen_breaking()
+    new_alerts = []
+    updated_seen = False
+
+    for feed_url in feeds:
+        try:
+            req = urllib.request.Request(feed_url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                xml_bytes = resp.read()
+            root = ET.fromstring(xml_bytes)
+            items = root.findall(".//item")[:6]
+            for it in items:
+                title_el = it.find("title")
+                link_el = it.find("link")
+                desc_el = it.find("description")
+                if title_el is None or not title_el.text:
+                    continue
+                raw_title = html.unescape(title_el.text.strip())
+                uid = (link_el.text.strip() if (link_el is not None and link_el.text) else raw_title)[:180]
+                if uid in seen:
+                    continue
+                seen.append(uid)
+                updated_seen = True
+
+                low = raw_title.lower()
+                if not any(k in low for k in gold_kw):
+                    continue
+
+                raw_desc = ""
+                if desc_el is not None and desc_el.text:
+                    clean_d = re.sub(r"<[^>]+>", " ", html.unescape(desc_el.text)).strip()
+                    raw_desc = re.sub(r"\s+", " ", clean_d)[:240]
+
+                ar_title = _tr_en_to_ar(raw_title)
+                ar_desc = _tr_en_to_ar(raw_desc) if len(raw_desc) > 25 else ""
+                verdict = _analyze_gold_headline(low)
+
+                msg = f"🚨 عاجل | {ar_title}\n"
+                if ar_desc:
+                    msg += f"\n{ar_desc}\n"
+                msg += f"\n⬅️ التأثير المتوقع: {verdict}"
+                new_alerts.append(msg)
+                if len(new_alerts) >= 2:
+                    break
+        except Exception:
+            continue
+        if len(new_alerts) >= 2:
+            break
+
+    if updated_seen:
+        _save_seen_breaking(seen)
+    return new_alerts

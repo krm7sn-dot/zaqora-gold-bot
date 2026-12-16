@@ -10,7 +10,7 @@ from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ApplicationBuilder, CommandHandler, CallbackQueryHandler, MessageHandler, filters, ContextTypes
 from pro_analyzer import MegaMarketAnalyzer
 from gold_ultra_engine import GoldUltraEngine
-from news_filter import check_gold_news_status, build_full_news_digest, get_live_news_alerts
+from news_filter import check_gold_news_status, build_full_news_digest, get_live_news_alerts, get_breaking_gold_news
 
 def load_env(path):
     if os.path.exists(path):
