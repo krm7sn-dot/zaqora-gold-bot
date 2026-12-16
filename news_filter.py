@@ -462,3 +462,119 @@ def get_breaking_gold_news() -> list:
     if updated_seen:
         _save_seen_breaking(seen)
     return new_alerts
+
+_LAST_CAL_LIVE_CHECK = {"ts": 0.0}
+
+def _get_live_xau_price() -> str:
+    try:
+        u = "https://" + "query1" + "." + "finance" + "." + "yahoo" + "." + "com/v8/finance/chart/GC=F?interval=1m&range=1d"
+        req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            meta = data["chart"]["result"][0]["meta"]
+            price = meta.get("regularMarketPrice")
+            if price:
+                return f"{float(price):.2f}$"
+    except Exception:
+        pass
+    return ""
+
+def get_zaqora_exclusive_calendar() -> list:
+    now_utc = datetime.datetime.now(datetime.timezone.utc)
+    now_baghdad = now_utc + datetime.timedelta(hours=3)
+    today_str = now_baghdad.strftime("%Y-%m-%d")
+    now_ts = time.time()
+
+    events = fetch_usd_calendar(force_fresh=False)
+    # فحص فائق السرعة كل 15 ثانية عند اقتراب موعد أي خبر اقتصادي
+    near_event = False
+    for ev in events:
+        dt_str = ev.get("date", "")
+        if not dt_str:
+            continue
+        try:
+            ev_utc = datetime.datetime.fromisoformat(dt_str)
+            diff_m = (ev_utc - now_utc).total_seconds() / 60.0
+            if -15 <= diff_m <= 6:
+                near_event = True
+                break
+        except Exception:
+            continue
+
+    if near_event and (now_ts - _LAST_CAL_LIVE_CHECK["ts"] >= 15):
+        _LAST_CAL_LIVE_CHECK["ts"] = now_ts
+        events = fetch_usd_calendar(force_fresh=True)
+
+    seen = _load_seen_breaking()
+    alerts = []
+    updated = False
+
+    for ev in events:
+        impact = ev.get("impact", "")
+        if impact not in ("High", "Medium"):
+            continue
+        dt_str = ev.get("date", "")
+        title_en = ev.get("title", "")
+        if not dt_str or not title_en:
+            continue
+        try:
+            ev_utc = datetime.datetime.fromisoformat(dt_str)
+        except Exception:
+            continue
+
+        ev_baghdad = ev_utc + datetime.timedelta(hours=3)
+        diff_mins = (ev_utc - now_utc).total_seconds() / 60.0
+        title_ar = translate_title(title_en)
+        imp_dot = "🔴" if impact == "High" else "🟠"
+        base_id = f"cal_{today_str}_{title_en}_{ev_baghdad.strftime('%H:%M')}"
+
+        # 1. تحذير حصري قبل الخبر بـ 5 دقائق بتوقيت أربيل
+        pre_id = base_id + "_pre"
+        if 0.5 <= diff_mins <= 5.5 and pre_id not in seen:
+            seen.append(pre_id)
+            updated = True
+            mins_left = max(1, int(round(diff_mins)))
+            gold_now = _get_live_xau_price()
+            gold_line = f"\n💰 سعر الذهب الحالي: {gold_now}" if gold_now else ""
+            msg = (
+                f"⚠️ تنبيه Zaqora الحصري :\n\n"
+                f"🇺🇸 خبر أمريكي مؤثر بعد {mins_left} دقائق (الساعة {ev_baghdad.strftime('%H:%M')} بتوقيت أربيل)\n"
+                f"{imp_dot} {title_ar}{gold_line}\n\n"
+                f"🛡️ أمّن صفقاتك وانتظر إغلاق شمعة الخبر!"
+            )
+            alerts.append(msg)
+
+        # 2. النتيجة اللحظية فور صدور الخبر + سعر الذهب الحي
+        act_id = base_id + "_act"
+        actual = (ev.get("actual") or "").strip()
+        forecast = (ev.get("forecast") or "").strip() or "-"
+        previous = (ev.get("previous") or "").strip() or "-"
+        if -15 <= diff_mins <= 0.2 and act_id not in seen:
+            if actual or diff_mins <= -0.5:
+                seen.append(act_id)
+                updated = True
+                gold_now = _get_live_xau_price()
+                gold_line = f"\n🥇 سعر الذهب لحظة الخبر: {gold_now}" if gold_now else ""
+                if actual:
+                    verdict = evaluate_news_impact(title_en, actual, forecast)
+                    msg = (
+                        f"🚨 عاجل من Zaqora | صدر الآن :\n\n"
+                        f"🇺🇸 {imp_dot} {title_ar}\n\n"
+                        f"➖ السابق : {previous}\n"
+                        f"➖ التقدير : {forecast}\n"
+                        f"◼️ الفعلي : {actual}\n\n"
+                        f"⬅️ التقييم : {verdict}{gold_line}"
+                    )
+                else:
+                    msg = (
+                        f"🚨 عاجل من Zaqora | دخل وقت الخبر :\n\n"
+                        f"🇺🇸 {imp_dot} {title_ar}\n\n"
+                        f"➖ السابق : {previous}\n"
+                        f"➖ التقدير : {forecast}{gold_line}\n\n"
+                        f"⚡ راقب السيولة وكسر القمم/القيعان الآن!"
+                    )
+                alerts.append(msg)
+
+    if updated:
+        _save_seen_breaking(seen)
+    return alerts
