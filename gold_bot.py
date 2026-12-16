@@ -63,7 +63,6 @@ LAST_NEWS_ALERT = {"key": "", "morning_day": ""}
 LAST_ALERT_SIG = {"sig": "WAIT", "ts": 0.0}
 
 TF_CONFIG = {
-    "scalp": ("1min", "⚡ 1m Scalping", None, 10),
     "1m":    ("1min", "🕯️ 1m", "4h", 15),
     "5m":    ("5min", "🕯️ 5m", "4h", 30),
     "15m":   ("15min", "🕯️ 15m", "4h", 45),
@@ -187,7 +186,6 @@ def main_menu(chat_id: int = 0):
     radar_on = chat_id in SUBSCRIBERS
     radar_label = "🔔 الرادار التلقائي: شغّال ✅" if radar_on else "🔕 الرادار التلقائي: متوقف (اضغط للتفعيل)"
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("⚡ 1m Scalping (قناص سريع)", callback_data="gold_scalp")],
         [
             InlineKeyboardButton("1m", callback_data="gold_1m"),
             InlineKeyboardButton("5m", callback_data="gold_5m"),
@@ -257,7 +255,6 @@ async def save_custom_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 SUBSCRIBERS.add(cid); save_subs(SUBSCRIBERS)
                 await update.message.reply_text("✅ تم تفعيل رادار Killzones!", reply_markup=gold_reply_keyboard())
             return
-        tf_map = {"⚡ 1m Scalp": "scalp", "1m": "1m", "5m": "5m", "15m": "15m", "30m": "30m", "1H": "1h", "1h": "1h", "4H": "4h", "4h": "4h", "1D": "1d", "1d": "1d", "1W": "1w", "1w": "1w", "1M": "1M"}
         if t in tf_map:
             sig, report = await asyncio.to_thread(analyze_gold, tf_map[t])
             await send_signal_with_sticker(context.bot, cid, sig, report)
@@ -331,7 +328,6 @@ async def post_init(app):
 
 def gold_reply_keyboard() -> ReplyKeyboardMarkup:
     rows = [
-        ["⚡ 1m Scalp"],
         ["1m", "5m", "15m"],
         ["30m", "1H", "4H"],
         ["1D", "1W", "1M"],
@@ -376,7 +372,7 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await send_signal_with_sticker(context.bot, cid, sig, report)
 
 if __name__ == "__main__":
-    app = ApplicationBuilder().token(BOT_TOKEN).post_init(post_init).build()
+    app = ApplicationBuilder().token(BOT_TOKEN).connect_timeout(30).read_timeout(30).write_timeout(30).post_init(post_init).build()
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CallbackQueryHandler(on_button))
     app.add_handler(MessageHandler(((filters.PHOTO | filters.Sticker.ALL) | filters.Sticker.ALL | (filters.TEXT & ~filters.COMMAND)), save_custom_media))
