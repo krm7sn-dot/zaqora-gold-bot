@@ -319,8 +319,9 @@ async def post_init(app):
 def gold_reply_keyboard() -> ReplyKeyboardMarkup:
     rows = [
         ["⚡ 1m Scalp"],
-        ["1m", "5m", "15m", "30m"],
-        ["1H", "4H", "1D", "1W", "1M"],
+        ["1m", "5m", "15m"],
+        ["30m", "1H", "4H"],
+        ["1D", "1W", "1M"],
         ["📰 أخبار أربيل", "🔔 رادار Killzones"],
     ]
     return ReplyKeyboardMarkup(rows, resize_keyboard=True, is_persistent=True)
