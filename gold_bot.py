@@ -1,3 +1,4 @@
+from signal_tracker import record_signal
 from ai_validator import verify_signal_with_gemini
 from telegram import ReplyKeyboardMarkup
 import os
@@ -262,6 +263,8 @@ async def save_custom_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
             sig, report = await asyncio.to_thread(analyze_gold, tf_map[t])
             if sig in ("CALL", "PUT"):
                 sig = await asyncio.to_thread(verify_signal_with_gemini, "XAU/USD", tf_map[t], sig, report)
+            if sig in ("CALL", "PUT"):
+                await asyncio.to_thread(record_signal, "Zaqora", "XAU/USD", tf_map[t], sig, report)
             await send_signal_with_sticker(context.bot, cid, sig, report)
             return
 
