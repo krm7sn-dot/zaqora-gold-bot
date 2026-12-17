@@ -209,6 +209,16 @@ class MegaMarketAnalyzer:
         near_resistance = abs(c[-2] - res_level) <= (atr14 * 0.4)
         near_support = abs(c[-2] - sup_level) <= (atr14 * 0.4)
 
+        # فلتر تأكيد سحب السيولة عند أقصى صعود أو أدنى نزول
+        recent_high = np.max(h[-4:-1])
+        recent_low = np.min(l[-4:-1])
+        upper_wick_c = h[-2] - max(o[-2], c[-2])
+        lower_wick_c = min(o[-2], c[-2]) - l[-2]
+        swept_high_unconfirmed = (recent_high >= res_level and c[-2] >= res_level)
+        swept_low_unconfirmed = (recent_low <= sup_level and c[-2] <= sup_level)
+        confirmed_top_reversal = (recent_high >= res_level and c[-2] < res_level and c[-2] < o[-2] and (upper_wick_c / total_range >= 0.35 or pa_pattern == "BEARISH_ENGULFING"))
+        confirmed_bottom_reversal = (recent_low <= sup_level and c[-2] > sup_level and c[-2] > o[-2] and (lower_wick_c / total_range >= 0.35 or pa_pattern == "BULLISH_ENGULFING"))
+
         return {
             "ema_trend": "BULLISH" if ema9[-2] > ema21[-2] else "BEARISH",
             "rsi": round(float(rsi14), 1),
@@ -218,6 +228,10 @@ class MegaMarketAnalyzer:
             "pa_pattern": pa_pattern,
             "near_resistance": near_resistance,
             "near_support": near_support,
+            "swept_high_unconfirmed": swept_high_unconfirmed,
+            "swept_low_unconfirmed": swept_low_unconfirmed,
+            "confirmed_top_reversal": confirmed_top_reversal,
+            "confirmed_bottom_reversal": confirmed_bottom_reversal,
             "is_green": c[-2] > o[-2]
         }
 
@@ -294,6 +308,18 @@ class MegaMarketAnalyzer:
             return {"signal": "WAIT", "confidence": 0, "reasons": reasons + ["⛔ ممنوع الشراء: H4 في ترند هابط مؤكد"]}
         if h4_trend == "BULLISH" and bear_score > bull_score:
             return {"signal": "WAIT", "confidence": 0, "reasons": reasons + ["⛔ ممنوع البيع: H4 في ترند صاعد مؤكد"]}
+
+        if classic.get("confirmed_bottom_reversal"):
+            bull_score += 15
+            reasons.append("✅ تأكيد انعكاس بعد سحب سيولة القاع")
+        if classic.get("confirmed_top_reversal"):
+            bear_score += 15
+            reasons.append("✅ تأكيد انعكاس بعد سحب سيولة القمة")
+
+        if classic.get("swept_high_unconfirmed") and bull_score > bear_score:
+            return {"signal": "WAIT", "confidence": 0, "reasons": reasons + ["⏳ انتظار تأكيد إغلاق عند أقصى صعود (سحب سيولة)"]}
+        if classic.get("swept_low_unconfirmed") and bear_score > bull_score:
+            return {"signal": "WAIT", "confidence": 0, "reasons": reasons + ["⏳ انتظار تأكيد إغلاق عند أدنى نزول (سحب سيولة)"]}
 
         if bull_score >= 65 and bull_score > bear_score and not classic["near_resistance"]:
             return {"signal": "CALL", "confidence": min(bull_score, 100), "reasons": reasons}
