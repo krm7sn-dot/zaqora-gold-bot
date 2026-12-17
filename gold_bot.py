@@ -1,3 +1,9 @@
+import socket
+_orig_getaddrinfo = socket.getaddrinfo
+def _ipv4_only(*args, **kwargs):
+    res = _orig_getaddrinfo(*args, **kwargs)
+    return [r for r in res if r[0] == socket.AF_INET] or res
+socket.getaddrinfo = _ipv4_only
 from signal_tracker import record_signal
 from ai_validator import verify_signal_with_gemini
 from telegram import ReplyKeyboardMarkup
