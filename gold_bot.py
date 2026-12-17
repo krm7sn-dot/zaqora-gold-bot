@@ -1,3 +1,6 @@
+import datetime
+import logging
+logging.basicConfig(level=logging.INFO, format='%(asctime)s [ZAQORA] %(message)s')
 import socket
 _orig_getaddrinfo = socket.getaddrinfo
 def _ipv4_only(*args, **kwargs):
@@ -31,6 +34,7 @@ def load_env(path):
 
 load_env(os.path.expanduser("~/gold_bot/.gold_env"))
 BOT_TOKEN = os.environ.get("GOLD_BOT_TOKEN", "")
+ADMIN_ID = int(os.environ.get("ADMIN_ID", "8620376561"))
 TD_KEY = os.environ.get("TD_API_KEY", "")
 
 STICKERS_PATH = os.path.expanduser("~/gold_bot/stickers.json")
@@ -238,6 +242,8 @@ PENDING_MEDIA = {}
 
 async def save_custom_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.message and update.message.sticker:
+        if ADMIN_ID and update.effective_chat.id != ADMIN_ID:
+            return
         sid = update.message.sticker.file_id
         STICKERS["WAIT"] = sid
         with open(STICKERS_PATH, "w", encoding="utf-8") as f:
@@ -329,13 +335,14 @@ async def auto_scanner_loop(app):
                 LAST_ALERT_SIG["sig"] = sig_5m
                 LAST_ALERT_SIG["ts"] = now
                 alert_text = "**🚨 رادار القناص (توافق 5m + 15m)**\n\n" + rep_5m
+                await asyncio.to_thread(record_signal, "Zaqora_Radar", "XAU/USD", "5m", sig_5m, rep_5m)
                 for cid in list(SUBSCRIBERS):
                     try:
                         await send_signal_with_sticker(app.bot, cid, sig_5m, alert_text)
                     except Exception:
                         pass
-        except Exception:
-            pass
+        except Exception as e:
+            logging.error(f'Radar loop error: {e}')
 
 async def post_init(app):
     asyncio.create_task(auto_scanner_loop(app))
@@ -350,6 +357,9 @@ def gold_reply_keyboard() -> ReplyKeyboardMarkup:
     return ReplyKeyboardMarkup(rows, resize_keyboard=True, is_persistent=True)
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if ADMIN_ID and update.effective_chat and update.effective_chat.id != ADMIN_ID:
+        await update.message.reply_text('⛔ عذراً، هذا البوت خاص.')
+        return
     if update.effective_chat:
         SUBSCRIBERS.add(update.effective_chat.id); save_subs(SUBSCRIBERS)
     if update.effective_chat:
@@ -383,11 +393,43 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await query.answer("جاري تحليل الذهب...")
     mode = query.data.replace("gold_", "")
     sig, report = await asyncio.to_thread(analyze_gold, mode)
+    if sig in ('CALL', 'PUT'):
+        sig = await asyncio.to_thread(verify_signal_with_gemini, 'XAU/USD', mode, sig, report)
+    if sig in ('CALL', 'PUT'):
+        await asyncio.to_thread(record_signal, 'Zaqora', 'XAU/USD', mode, sig, report)
     await send_signal_with_sticker(context.bot, cid, sig, report)
+
+
+async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if ADMIN_ID and update.effective_chat and update.effective_chat.id != ADMIN_ID:
+        return
+    import sqlite3
+    conn = sqlite3.connect(os.path.expanduser("~/trades_history.db"))
+    rows = conn.execute("SELECT result, COUNT(*) FROM signals GROUP BY 1").fetchall()
+    last5 = conn.execute("SELECT bot, symbol, tf, direction, entry_price, exit_price, result FROM signals ORDER BY id DESC LIMIT 5").fetchall()
+    conn.close()
+    counts = dict(rows)
+    wins = counts.get("WIN", 0)
+    losses = counts.get("LOSS", 0)
+    pending = counts.get("PENDING", 0)
+    total_done = wins + losses
+    winrate = (wins / total_done * 100.0) if total_done > 0 else 0.0
+    msg = (
+        f"📊 **إحصائيات الأداء الفعلي**\n\n"
+        f"✅ ربح (WIN): **{wins}**\n"
+        f"❌ خسارة (LOSS): **{losses}**\n"
+        f"⏳ قيد التقييم: **{pending}**\n"
+        f"🎯 نسبة النجاح: **{winrate:.1f}%** ({wins}/{total_done})\n\n"
+        f"📌 **آخر 5 صفقات:**\n"
+    )
+    for b, sym, tf, d, ep, xp, r in last5:
+        msg += f"• {sym} ({tf}) {d}: {ep} -> {xp or '...'} [**{r}**]\n"
+    await update.message.reply_text(msg, parse_mode="Markdown")
 
 if __name__ == "__main__":
     app = ApplicationBuilder().token(BOT_TOKEN).connect_timeout(30).read_timeout(30).write_timeout(30).post_init(post_init).build()
     app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("stats", stats_cmd))
     app.add_handler(CallbackQueryHandler(on_button))
     app.add_handler(MessageHandler(((filters.PHOTO | filters.Sticker.ALL) | filters.Sticker.ALL | (filters.TEXT & ~filters.COMMAND)), save_custom_media))
     print("Zaqora Gold Bot (All 9 Timeframes) is running...")

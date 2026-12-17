@@ -1,4 +1,6 @@
-.gold_env
 *.log
+*.db
+*.json
 __pycache__/
-*.pyc
+.ff_cal_cache.json
+.fx_news_cache.json
