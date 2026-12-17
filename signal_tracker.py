@@ -91,6 +91,7 @@ def resume_pending_signals():
         threading.Thread(target=_evaluate_after_expiry, args=(row_id, symbol, direction, entry_price, max(rem, 0)), daemon=True).start()
 
 def record_signal(bot: str, symbol: str, tf: str, direction: str, reason: str = ""):
+    tf = tf if tf == "1M" else tf.lower()
     if direction not in ("CALL", "PUT"):
         return
     init_db()

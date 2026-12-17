@@ -336,7 +336,7 @@ async def auto_scanner_loop(app):
                 LAST_ALERT_SIG["sig"] = sig_5m
                 LAST_ALERT_SIG["ts"] = now
                 alert_text = "**🚨 رادار القناص (توافق 5m + 15m)**\n\n" + rep_5m
-                await asyncio.to_thread(record_signal, "Zaqora_Radar", "XAU/USD", "5m", sig_5m, rep_5m)
+                asyncio.create_task(asyncio.to_thread(record_signal, "Zaqora_Radar", "XAU/USD", "5m", sig_5m, rep_5m))
                 for cid in list(SUBSCRIBERS):
                     try:
                         await send_signal_with_sticker(app.bot, cid, sig_5m, alert_text)
@@ -396,9 +396,9 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
     sig, report = await asyncio.to_thread(analyze_gold, mode)
     if sig in ('CALL', 'PUT'):
         sig = await asyncio.to_thread(verify_signal_with_gemini, 'XAU/USD', mode, sig, report)
-    if sig in ('CALL', 'PUT'):
-        await asyncio.to_thread(record_signal, 'Zaqora', 'XAU/USD', mode, sig, report)
     await send_signal_with_sticker(context.bot, cid, sig, report)
+    if sig in ('CALL', 'PUT'):
+        asyncio.create_task(asyncio.to_thread(record_signal, 'Zaqora', 'XAU/USD', mode, sig, report))
 
 
 async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -406,25 +406,57 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     import sqlite3
     conn = sqlite3.connect(os.path.expanduser("~/trades_history.db"))
-    rows = conn.execute("SELECT result, COUNT(*) FROM signals GROUP BY 1").fetchall()
-    last5 = conn.execute("SELECT bot, symbol, tf, direction, entry_price, exit_price, result FROM signals ORDER BY id DESC LIMIT 5").fetchall()
+    grouped = conn.execute(
+        "SELECT bot, tf, result, COUNT(*) FROM signals GROUP BY 1, 2, 3 ORDER BY 1, 2"
+    ).fetchall()
+    last5 = conn.execute(
+        "SELECT bot, symbol, tf, direction, entry_price, exit_price, result FROM signals ORDER BY id DESC LIMIT 5"
+    ).fetchall()
     conn.close()
-    counts = dict(rows)
-    wins = counts.get("WIN", 0)
-    losses = counts.get("LOSS", 0)
-    pending = counts.get("PENDING", 0)
-    total_done = wins + losses
-    winrate = (wins / total_done * 100.0) if total_done > 0 else 0.0
+
+    summary = {}
+    tot_w = tot_l = tot_p = tot_nd = 0
+    for b, tf, res, cnt in grouped:
+        key = f"{b} | {tf}"
+        summary.setdefault(key, {"WIN": 0, "LOSS": 0, "PENDING": 0, "NO_DATA": 0})
+        summary[key][res] = summary[key].get(res, 0) + cnt
+        if res == "WIN": tot_w += cnt
+        elif res == "LOSS": tot_l += cnt
+        elif res == "PENDING": tot_p += cnt
+        elif res == "NO_DATA": tot_nd += cnt
+
+    tot_done = tot_w + tot_l
+    overall_wr = (tot_w / tot_done * 100.0) if tot_done > 0 else 0.0
     msg = (
-        f"📊 **إحصائيات الأداء الفعلي**\n\n"
-        f"✅ ربح (WIN): **{wins}**\n"
-        f"❌ خسارة (LOSS): **{losses}**\n"
-        f"⏳ قيد التقييم: **{pending}**\n"
-        f"🎯 نسبة النجاح: **{winrate:.1f}%** ({wins}/{total_done})\n\n"
-        f"📌 **آخر 5 صفقات:**\n"
+        f"📊 **إحصائيات الأداء التفصيلية (التعادل 55.6%)**
+
+"
+        f"✅ إجمالي الربح: **{tot_w}** | ❌ الخسارة: **{tot_l}**
+"
+        f"⏳ قيد التقييم: **{tot_p}** | ⚠️ بدون بيانات: **{tot_nd}**
+"
+        f"🎯 النسبة العامة: **{overall_wr:.1f}%** ({tot_w}/{tot_done})
+
+"
+        f"📂 **الأداء حسب البوت والفريم:**
+"
     )
-    for b, sym, tf, d, ep, xp, r in last5:
-        msg += f"• {sym} ({tf}) {d}: {ep} -> {xp or '...'} [**{r}**]\n"
+    if not summary:
+        msg += "• لا توجد صفقات مسجلة بعد.
+"
+    for k, d in summary.items():
+        done = d["WIN"] + d["LOSS"]
+        wr = (d["WIN"] / done * 100.0) if done > 0 else 0.0
+        flag = "🟢" if wr >= 55.6 and done >= 10 else ("🔴" if done >= 10 else "⚪")
+        msg += f"{flag} **{k}**: {wr:.1f}% ({d['WIN']}W / {d['LOSS']}L | ⏳{d['PENDING']})
+"
+
+    msg += "
+📌 **آخر 5 صفقات:**
+"
+    for b, sym, tf, dr, ep, xp, r in last5:
+        msg += f"• {sym} ({tf}) {dr}: {ep} -> {xp or '...'} [**{r}**]
+"
     await update.message.reply_text(msg, parse_mode="Markdown")
 
 if __name__ == "__main__":
