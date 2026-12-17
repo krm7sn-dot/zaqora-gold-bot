@@ -20,7 +20,7 @@ def verify_signal_with_gemini(symbol: str, tf: str, signal: str, context_text: s
         "إذا كانت الإشارة منطقية ومتوافقة مع إغلاق الشمعة وسحب السيولة، أجب بكلمة واحدة فقط: APPROVE\n"
         "إذا كانت مخاطرة أو اختراقاً وهمياً أو متعارضة مع الاتجاه، أجب بكلمة واحدة فقط: REJECT"
     )
-    url = "https://" + f"googleapis.com{api_key}"
+    url = "https://googleapis.com" + f"{api_key}"
     payload = json.dumps({"contents": [{"parts": [{"text": prompt}]}]}).encode("utf-8")
     req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
     try:
