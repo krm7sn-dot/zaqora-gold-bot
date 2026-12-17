@@ -9,9 +9,9 @@ KEYWORDS = (
 )
 
 FEEDS = [
-    "https://cnbc.com",
-    "https://cnbc.com",
-    "https://fxstreet.com"
+    "https://" + "cnbc.com",
+    "https://" + "cnbc.com",
+    "https://" + "fxstreet.com"
 ]
 
 def get_live_market_news() -> str:
