@@ -1,4 +1,4 @@
-import sqlite3, os, time, threading, urllib.request, json
+import sqlite3, os, time, threading, urllib.request, json, re
 
 DB_PATH = os.path.expanduser("~/trades_history.db")
 
@@ -42,7 +42,7 @@ def _fetch_live_price(symbol: str) -> float:
 def _evaluate_after_expiry(row_id: int, symbol: str, direction: str, entry_price: float, wait_sec: int):
     time.sleep(wait_sec + 3)
     exit_price = _fetch_live_price(symbol)
-    if exit_price <= 0:
+    if exit_price <= 0 or entry_price <= 0:
         res = "NO_DATA"
     elif (direction == "CALL" and exit_price > entry_price) or (direction == "PUT" and exit_price < entry_price):
         res = "WIN"
@@ -62,7 +62,9 @@ def record_signal(bot: str, symbol: str, tf: str, direction: str, reason: str = 
     init_db()
     entry_price = _fetch_live_price(symbol)
     if entry_price <= 0:
-        return
+        m = re.search(r"([0-9]{1,5}\.[0-9]{1,5})", reason)
+        if m:
+            entry_price = float(m.group(1))
     conn = sqlite3.connect(DB_PATH)
     cur = conn.cursor()
     cur.execute(
@@ -76,7 +78,3 @@ def record_signal(bot: str, symbol: str, tf: str, direction: str, reason: str = 
     wait_sec = TF_SECONDS.get(tf, 300)
     t = threading.Thread(target=_evaluate_after_expiry, args=(row_id, symbol, direction, entry_price, wait_sec), daemon=True)
     t.start()
-
-if __name__ == "__main__":
-    init_db()
-    print("2. SQLite Signal Tracker ready at:", DB_PATH)
