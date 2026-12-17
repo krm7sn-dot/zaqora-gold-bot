@@ -23,6 +23,19 @@ from pro_analyzer import MegaMarketAnalyzer
 from gold_ultra_engine import GoldUltraEngine
 from news_filter import check_gold_news_status, build_full_news_digest, get_zaqora_exclusive_calendar, get_breaking_gold_news
 
+_BG_TASKS = set()
+
+def bg(fn, *args):
+    # تشغيل دالة ثقيلة بالخلفية دون تأخير إرسال الإشارة، مع الاحتفاظ بمرجع المهمة
+    import asyncio as _aio, logging as _lg
+    t = _aio.create_task(_aio.to_thread(fn, *args))
+    _BG_TASKS.add(t)
+    def _done(x):
+        _BG_TASKS.discard(x)
+        if not x.cancelled() and x.exception():
+            _lg.error("background task failed: %s", x.exception())
+    t.add_done_callback(_done)
+
 def load_env(path):
     if os.path.exists(path):
         with open(path, "r", encoding="utf-8") as f:
@@ -277,7 +290,7 @@ async def save_custom_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if sig in ("CALL", "PUT"):
                 sig = await asyncio.to_thread(verify_signal_with_gemini, "XAU/USD", tf_map[t], sig, report)
             if sig in ("CALL", "PUT"):
-                await asyncio.to_thread(record_signal, "Zaqora", "XAU/USD", tf_map[t], sig, report)
+                bg(record_signal, "Zaqora", "XAU/USD", tf_map[t], sig, report)
             await send_signal_with_sticker(context.bot, cid, sig, report)
             return
 
@@ -336,7 +349,7 @@ async def auto_scanner_loop(app):
                 LAST_ALERT_SIG["sig"] = sig_5m
                 LAST_ALERT_SIG["ts"] = now
                 alert_text = "**🚨 رادار القناص (توافق 5m + 15m)**\n\n" + rep_5m
-                asyncio.create_task(asyncio.to_thread(record_signal, "Zaqora_Radar", "XAU/USD", "5m", sig_5m, rep_5m))
+                bg(record_signal, "Zaqora_Radar", "XAU/USD", "5m", sig_5m, rep_5m)
                 for cid in list(SUBSCRIBERS):
                     try:
                         await send_signal_with_sticker(app.bot, cid, sig_5m, alert_text)
@@ -398,7 +411,7 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         sig = await asyncio.to_thread(verify_signal_with_gemini, 'XAU/USD', mode, sig, report)
     await send_signal_with_sticker(context.bot, cid, sig, report)
     if sig in ('CALL', 'PUT'):
-        asyncio.create_task(asyncio.to_thread(record_signal, 'Zaqora', 'XAU/USD', mode, sig, report))
+        bg(record_signal, 'Zaqora', 'XAU/USD', mode, sig, report)
 
 
 async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -430,14 +443,14 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         f"⏳ قيد التقييم: **{tot_p}** | ⚠️ بدون بيانات: **{tot_nd}**",
         f"🎯 النسبة العامة: **{overall_wr:.1f}%** ({tot_w}/{tot_done})",
         "",
-        "📂 **الأداء حسب البوت والفريم:**",
+        "📂 الأداء حسب البوت والفريم (⚪ = أقل من 100 صفقة منتهية):",
     ]
     if not summary:
         lines.append("• لا توجد صفقات مسجلة بعد.")
     for k, d in summary.items():
         done = d["WIN"] + d["LOSS"]
         wr = (d["WIN"] / done * 100.0) if done > 0 else 0.0
-        flag = "🟢" if wr >= 55.6 and done >= 10 else ("🔴" if done >= 10 else "⚪")
+        flag = "🟢" if wr >= 55.6 and done >= 100 else ("🔴" if done >= 100 else "⚪")
         lines.append(f"{flag} **{k}**: {wr:.1f}% ({d['WIN']}W / {d['LOSS']}L | ⏳{d['PENDING']})")
 
     lines.append("")
@@ -445,7 +458,7 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     for b, sym, tf, dr, ep, xp, r in last5:
         lines.append(f"• {sym} ({tf}) {dr}: {ep} -> {xp or '...'} [**{r}**]")
 
-    await update.message.reply_text("\n".join(lines), parse_mode="Markdown")
+    await update.message.reply_text("\n".join(lines).replace("**", ""))
 
 if __name__ == "__main__":
     app = ApplicationBuilder().token(BOT_TOKEN).connect_timeout(30).read_timeout(30).write_timeout(30).post_init(post_init).build()

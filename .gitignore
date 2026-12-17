@@ -3,3 +3,8 @@
 *.json
 *env*
 __pycache__/
+.env
+*.env
+.*_env
+*.bak*
+.fx_*cache.json
