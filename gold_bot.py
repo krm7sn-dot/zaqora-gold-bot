@@ -385,4 +385,4 @@ if __name__ == "__main__":
     app.add_handler(CallbackQueryHandler(on_button))
     app.add_handler(MessageHandler(((filters.PHOTO | filters.Sticker.ALL) | filters.Sticker.ALL | (filters.TEXT & ~filters.COMMAND)), save_custom_media))
     print("Zaqora Gold Bot (All 9 Timeframes) is running...")
-    app.run_polling()
+    app.run_polling(bootstrap_retries=-1, )
