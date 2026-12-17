@@ -1,3 +1,4 @@
+from news_radar import get_live_market_news
 import os, json, urllib.request
 
 def verify_signal_with_gemini(symbol: str, tf: str, signal: str, context_text: str) -> str:
@@ -13,10 +14,12 @@ def verify_signal_with_gemini(symbol: str, tf: str, signal: str, context_text: s
     if not api_key:
         return signal
 
+    live_news = get_live_market_news()
     prompt = (
         f"أنت مدقق إشارات تداول خوارزمي صارم للخيارات الثنائية (فريم {tf} على {symbol}).\n"
         f"الإشارة المقترحة: {signal}\n"
-        f"بيانات التحليل: {context_text[:600]}\n"
+        f"بيانات التحليل الفني والسيولة: {context_text[:500]}\n"
+        f"آخر الأخبار العاجلة والجيوسياسية وأخبار الطاقة والفيدرالي:\n{live_news}\n"
         "إذا كانت الإشارة منطقية ومتوافقة مع إغلاق الشمعة وسحب السيولة، أجب بكلمة واحدة فقط: APPROVE\n"
         "إذا كانت مخاطرة أو اختراقاً وهمياً أو متعارضة مع الاتجاه، أجب بكلمة واحدة فقط: REJECT"
     )
