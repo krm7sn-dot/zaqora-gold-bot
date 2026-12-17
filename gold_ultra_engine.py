@@ -82,9 +82,8 @@ class GoldUltraEngine:
 
         pattern = "NONE"
         trap = "NONE"
-        tol = float(c[-2]) * 0.0005
+        tol = float(c[-2]) * 0.0006
 
-        # اشتراط حداثة النموذج (القمة/القاع الثاني ضمن آخر 8 شموع والكسر في الشمعة المغلقة الأخيرة)
         if len(sh) >= 2 and (n - 1 - sh[-1][0]) <= 8:
             h1, h2 = sh[-2][1], sh[-1][1]
             neckline = min(l[sh[-2][0]:sh[-1][0]])
@@ -131,20 +130,17 @@ class GoldUltraEngine:
         zone = "DISCOUNT" if c[-2] < eq else "PREMIUM"
 
         sweep, structure, fvg, ob = "NONE", "NONE", "NONE", "NONE"
-        # سحب السيولة في الشمعة المغلقة الأخيرة فقط
         if sh and h[-2] > sh[-1][1] and c[-2] < sh[-1][1]:
             sweep = "BEARISH_LIQUIDITY_RAID"
         if sl and l[-2] < sl[-1][1] and c[-2] > sl[-1][1]:
             sweep = "BULLISH_LIQUIDITY_RAID"
 
-        # كسر الهيكل BOS/MSS لحظة الكسر الفعلي (الشمعة المغلقة الأخيرة كسرت والسابقة لم تكسر)
         if len(sh) >= 2 and len(sl) >= 2:
             if c[-2] > sh[-1][1] and c[-3] <= sh[-1][1]:
                 structure = "MSS_CHOCH_BULL" if sh[-1][1] < sh[-2][1] else "BOS_BULL"
             elif c[-2] < sl[-1][1] and c[-3] >= sl[-1][1]:
                 structure = "MSS_CHOCH_BEAR" if sl[-1][1] > sl[-2][1] else "BOS_BEAR"
 
-        # فجوة FVG حديثة
         if l[-2] > h[-4] and c[-3] > o[-3]:
             fvg = "BULLISH_FVG"
         elif h[-2] < l[-4] and c[-3] < o[-3]:
@@ -175,19 +171,17 @@ class GoldUltraEngine:
         return {"poc": round(poc, 5), "buy_pct": round(float(buy_pct), 1)}
 
     def evaluate_gold(self) -> dict:
-        # 1. حظر ساعات التمديد (Rollover: 21:00 - 23:59 UTC)
         utc_hr = datetime.datetime.now(datetime.timezone.utc).hour
         if 21 <= utc_hr <= 23:
-            return {"signal": "WAIT", "confidence": 50, "notes": ["🛑 فترة التمديد الليلي (Rollover) - سبريد مرتفع وسيولة ضعيفة"]}
+            return {"signal": "WAIT", "confidence": 50, "notes": ["🛑 فترة التمديد الليلي (Rollover) - سبريد مرتفع"]}
 
-        # 2. فلتر التذبذب ATR (منع الدخول في سوق ميت)
         atr_r = self._atr_ratio()
         if atr_r < 0.55:
             return {"signal": "WAIT", "confidence": 50, "notes": [f"😴 تذبذب السوق منخفض جداً (ATR {atr_r:.2f}x)"]}
 
         call_pts, put_pts = 0.0, 0.0
+        call_trigger, put_trigger = False, False
         notes = []
-        has_fresh_trigger = False
         curr = float(self.ltf["close"][-2])
 
         m = self.analyze_macro_cycles_and_fib()
@@ -210,11 +204,11 @@ class GoldUltraEngine:
         c = self.analyze_classic_patterns_and_traps()
         if c["trap"] == "BEAR_TRAP_FAKEOUT":
             call_pts += 2.6
-            has_fresh_trigger = True
+            call_trigger = True
             notes.append("🪤 مصيدة بيعية حديثة (كسر كاذب للأسفل)")
         elif c["trap"] == "BULL_TRAP_FAKEOUT":
             put_pts += 2.6
-            has_fresh_trigger = True
+            put_trigger = True
             notes.append("🪤 مصيدة شرائية حديثة (كسر كاذب للأعلى)")
 
         if "BULLISH" in c["candle_type"] or "HAMMER" in c["candle_type"]:
@@ -226,11 +220,11 @@ class GoldUltraEngine:
 
         if c["chart_pattern"] == "DOUBLE_BOTTOM":
             call_pts += 2.0
-            has_fresh_trigger = True
+            call_trigger = True
             notes.append("📐 اختراق خط عنق قاع مزدوج حديث")
         elif c["chart_pattern"] == "DOUBLE_TOP":
             put_pts += 2.0
-            has_fresh_trigger = True
+            put_trigger = True
             notes.append("📐 كسر خط عنق قمة مزدوجة حديثة")
 
         ict = self.analyze_ict_smc_full()
@@ -238,15 +232,16 @@ class GoldUltraEngine:
             (ict["sweep"], 2.5, "💧 سحب سيولة فوري"),
             (ict["structure"], 2.2, "🏛️ كسر هيكل لحظي"),
             (ict["fvg"], 1.8, "⚡ فجوة FVG حديثة"),
-            (ict["ob"], 1.6, "🧱 أوردر بلوك"),
+            (ict["ob"], 1.6, "🧱 شمعة زخم مؤسسي"),
         ]:
             if val != "NONE":
-                has_fresh_trigger = True
                 if "BULL" in val:
                     call_pts += weight
+                    call_trigger = True
                     notes.append(f"{label} صاعد ({val})")
                 elif "BEAR" in val:
                     put_pts += weight
+                    put_trigger = True
                     notes.append(f"{label} هابط ({val})")
 
         vp = self.analyze_volume_profile_full()
@@ -258,23 +253,18 @@ class GoldUltraEngine:
             put_pts += vol_weight
             notes.append(f"📊 تحت POC ({vp['poc']}) بضغط بيع {100 - vp['buy_pct']:.1f}%")
 
-        # حساب درجة التوافق (Confluence Score) بواقعية
         diff = abs(call_pts - put_pts)
         score_pct = int(round(min(95, 50 + diff * 8.5)))
 
-        if not has_fresh_trigger or diff < 2.4 or score_pct < 70:
-            sig = "WAIT"
-            conf = min(64, score_pct)
-            if not has_fresh_trigger:
-                notes.insert(0, "⏳ انتظار محفز هيكلي حديث (سحب سيولة أو كسر هيكل في الشمعة الأخيرة)")
-        elif call_pts > put_pts:
+        if call_pts > put_pts and call_trigger and diff >= 2.4 and score_pct >= 70:
             sig = "CALL"
             conf = score_pct
-        else:
+        elif put_pts > call_pts and put_trigger and diff >= 2.4 and score_pct >= 70:
             sig = "PUT"
             conf = score_pct
-
-        if not notes:
-            notes.append("⚖️ توازن في السيولة والمؤشرات")
+        else:
+            sig = "WAIT"
+            conf = min(64, score_pct)
+            notes.insert(0, "⏳ انتظار محفز هيكلي حديث في نفس اتجاه الصفقة")
 
         return {"signal": sig, "confidence": conf, "notes": notes}

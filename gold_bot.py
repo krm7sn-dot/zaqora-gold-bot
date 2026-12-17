@@ -125,6 +125,7 @@ def check_gold_psych_level(price: float) -> str:
     return "✅ بعيد عن المستويات النفسية (مساحة حركة مفتوحة)"
 
 def analyze_gold(mode: str) -> tuple[str, str]:
+    mode = mode if mode == "1M" else mode.lower()
     now = time.monotonic()
     ttl = 45 if mode == "multi" else TF_CONFIG.get(mode, ("5min", "5m", "4h", 30))[3]
     if mode in _CACHE and (now - _CACHE[mode][0]) < ttl:

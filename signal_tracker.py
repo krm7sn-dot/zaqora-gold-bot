@@ -1,14 +1,25 @@
+import re
 import sqlite3, os, time, threading, urllib.request, urllib.parse, json, logging
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [TRACKER] %(message)s")
 DB_PATH = os.path.expanduser("~/trades_history.db")
-TD_KEY = os.environ.get("TWELVE_DATA_API_KEY", "")
 
 TF_SECONDS = {
     "1m": 60, "1min": 60, "5m": 300, "5min": 300, "15m": 900, "15min": 900,
     "30m": 1800, "30min": 1800, "1h": 3600, "1H": 3600, "4h": 14400, "4H": 14400,
     "1D": 86400, "1d": 86400, "1W": 604800, "1w": 604800, "1M": 2592000
 }
+
+def _td_key() -> str:
+    key = os.environ.get("TD_API_KEY") or os.environ.get("TWELVE_DATA_API_KEY", "")
+    if not key:
+        for env_p in ["~/gold_bot/.gold_env", "~/qawi_bot/.bot_env"]:
+            ep = os.path.expanduser(env_p)
+            if os.path.exists(ep):
+                m = re.search(r"(?:TD_API_KEY|TWELVE_DATA_API_KEY)\s*=\s*['\"]?([A-Za-z0-9]+)", open(ep, encoding="utf-8").read())
+                if m:
+                    return m.group(1)
+    return key
 
 def init_db():
     conn = sqlite3.connect(DB_PATH)
@@ -30,13 +41,15 @@ def init_db():
     conn.close()
 
 def _fetch_td_live_price(symbol: str) -> float:
-    if not TD_KEY:
+    key = _td_key()
+    if not key:
+        logging.warning("TD_API_KEY missing in tracker")
         return 0.0
     sym = symbol.upper().strip()
     if sym == "XAUUSD":
         sym = "XAU/USD"
     q = urllib.parse.quote(sym)
-    url = "https://api.twelvedata." + f"com/price?symbol={q}&apikey={TD_KEY}"
+    url = "https://api.twelvedata." + f"com/price?symbol={q}&apikey={key}"
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     try:
         with urllib.request.urlopen(req, timeout=10) as resp:
@@ -84,7 +97,6 @@ def record_signal(bot: str, symbol: str, tf: str, direction: str, reason: str = 
     now = int(time.time())
     dur = TF_SECONDS.get(tf, 300)
 
-    # منع تسجيل نفس الإشارة أكثر من مرة لنفس الزوج والفريم خلال مدة الشمعة
     conn = sqlite3.connect(DB_PATH)
     dup = conn.execute(
         "SELECT id FROM signals WHERE symbol = ? AND tf = ? AND direction = ? AND ts > ?",
@@ -95,6 +107,11 @@ def record_signal(bot: str, symbol: str, tf: str, direction: str, reason: str = 
         return
 
     entry_price = _fetch_td_live_price(symbol)
+    if entry_price <= 0:
+        conn.close()
+        logging.warning(f"Skipping signal record for {symbol} ({tf}) because entry_price=0")
+        return
+
     cur = conn.cursor()
     cur.execute(
         "INSERT INTO signals (ts, bot, symbol, tf, direction, entry_price, result, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
