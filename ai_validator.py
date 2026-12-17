@@ -38,7 +38,7 @@ def _ask_openrouter(api_key: str, prompt: str) -> str:
 def _ask_gemini(api_key: str, prompt: str) -> str:
     if not api_key:
         return "APPROVE"
-    url = "https://" + f"googleapis.com{api_key}"
+    url = "https://googleapis.com" + api_key
     payload = json.dumps({"contents": [{"parts": [{"text": prompt}]}]}).encode("utf-8")
     req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
     try:
