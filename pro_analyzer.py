@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import numpy as np
 
 class MegaMarketAnalyzer:
@@ -304,6 +305,9 @@ class MegaMarketAnalyzer:
                 "reasons": reasons + [f"⚠️ فلتر الأمان: ADX={classic['adx']} أو الشمعة ضعيفة/متمددة"]
             }
 
+        now_utc = datetime.now(timezone.utc)
+        if (now_utc.hour == 21 and now_utc.minute >= 45) or (now_utc.hour == 22 and now_utc.minute <= 30) or (now_utc.weekday() == 4 and now_utc.hour >= 20) or (now_utc.weekday() == 6 and now_utc.hour <= 22):
+            return {"signal": "WAIT", "confidence": 0, "reasons": ["⛔ حظر وقت خطر السوق (Rollover / إغلاق أو افتتاح أسبوعي)"]}
         if h4_trend == "BEARISH" and bull_score > bear_score:
             return {"signal": "WAIT", "confidence": 0, "reasons": reasons + ["⛔ ممنوع الشراء: H4 في ترند هابط مؤكد"]}
         if h4_trend == "BULLISH" and bear_score > bull_score:
