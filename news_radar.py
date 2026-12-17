@@ -2,7 +2,7 @@ import time, urllib.request, xml.etree.ElementTree as ET
 
 _CACHE = {"ts": 0, "headlines": []}
 KEYWORDS = (
-    "gold", "xau", "bullion", "fed", "powell", "fomc", "cpi", "inflation", "nfp",
+    "gold", "xau", "trump", "white house", "tariff", "tariffs", "trade war", "jerome powell", "bullion", "fed", "powell", "fomc", "cpi", "inflation", "nfp",
     "oil", "crude", "brent", "tanker", "hormuz", "red sea", "bab el-mandeb",
     "strike", "attack", "missile", "war", "escalation", "ceasefire", "sanctions",
     "treasury", "yields", "dollar", "dxy", "ecb", "boj"
