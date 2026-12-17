@@ -406,12 +406,8 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     import sqlite3
     conn = sqlite3.connect(os.path.expanduser("~/trades_history.db"))
-    grouped = conn.execute(
-        "SELECT bot, tf, result, COUNT(*) FROM signals GROUP BY 1, 2, 3 ORDER BY 1, 2"
-    ).fetchall()
-    last5 = conn.execute(
-        "SELECT bot, symbol, tf, direction, entry_price, exit_price, result FROM signals ORDER BY id DESC LIMIT 5"
-    ).fetchall()
+    grouped = conn.execute("SELECT bot, tf, result, COUNT(*) FROM signals GROUP BY 1, 2, 3 ORDER BY 1, 2").fetchall()
+    last5 = conn.execute("SELECT bot, symbol, tf, direction, entry_price, exit_price, result FROM signals ORDER BY id DESC LIMIT 5").fetchall()
     conn.close()
 
     summary = {}
@@ -427,37 +423,29 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     tot_done = tot_w + tot_l
     overall_wr = (tot_w / tot_done * 100.0) if tot_done > 0 else 0.0
-    msg = (
-        f"📊 **إحصائيات الأداء التفصيلية (التعادل 55.6%)**
-
-"
-        f"✅ إجمالي الربح: **{tot_w}** | ❌ الخسارة: **{tot_l}**
-"
-        f"⏳ قيد التقييم: **{tot_p}** | ⚠️ بدون بيانات: **{tot_nd}**
-"
-        f"🎯 النسبة العامة: **{overall_wr:.1f}%** ({tot_w}/{tot_done})
-
-"
-        f"📂 **الأداء حسب البوت والفريم:**
-"
-    )
+    lines = [
+        "📊 **إحصائيات الأداء التفصيلية (التعادل 55.6%)**",
+        "",
+        f"✅ إجمالي الربح: **{tot_w}** | ❌ الخسارة: **{tot_l}**",
+        f"⏳ قيد التقييم: **{tot_p}** | ⚠️ بدون بيانات: **{tot_nd}**",
+        f"🎯 النسبة العامة: **{overall_wr:.1f}%** ({tot_w}/{tot_done})",
+        "",
+        "📂 **الأداء حسب البوت والفريم:**",
+    ]
     if not summary:
-        msg += "• لا توجد صفقات مسجلة بعد.
-"
+        lines.append("• لا توجد صفقات مسجلة بعد.")
     for k, d in summary.items():
         done = d["WIN"] + d["LOSS"]
         wr = (d["WIN"] / done * 100.0) if done > 0 else 0.0
         flag = "🟢" if wr >= 55.6 and done >= 10 else ("🔴" if done >= 10 else "⚪")
-        msg += f"{flag} **{k}**: {wr:.1f}% ({d['WIN']}W / {d['LOSS']}L | ⏳{d['PENDING']})
-"
+        lines.append(f"{flag} **{k}**: {wr:.1f}% ({d['WIN']}W / {d['LOSS']}L | ⏳{d['PENDING']})")
 
-    msg += "
-📌 **آخر 5 صفقات:**
-"
+    lines.append("")
+    lines.append("📌 **آخر 5 صفقات:**")
     for b, sym, tf, dr, ep, xp, r in last5:
-        msg += f"• {sym} ({tf}) {dr}: {ep} -> {xp or '...'} [**{r}**]
-"
-    await update.message.reply_text(msg, parse_mode="Markdown")
+        lines.append(f"• {sym} ({tf}) {dr}: {ep} -> {xp or '...'} [**{r}**]")
+
+    await update.message.reply_text("\n".join(lines), parse_mode="Markdown")
 
 if __name__ == "__main__":
     app = ApplicationBuilder().token(BOT_TOKEN).connect_timeout(30).read_timeout(30).write_timeout(30).post_init(post_init).build()
