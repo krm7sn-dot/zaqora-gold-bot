@@ -161,7 +161,7 @@ def analyze_gold(mode: str) -> tuple[str, str]:
             f"• فريم 5m: **{e5['signal']}** ({e5['confidence']}%)\n"
             f"• فريم 15m: **{e15['signal']}** ({e15['confidence']}%)\n"
             f"• فريم 1H: **{e1h['signal']}** ({e1h['confidence']}%)\n"
-            f"• {e1h['notes'][1]}\n\n"
+            f"• {e1h['notes'][1] if len(e1h['notes']) > 1 else ''}\n\n"
             f"🎯 القرار الموحد: **{final_sig}**"
         )
         _CACHE[mode] = (now, final_sig, report)

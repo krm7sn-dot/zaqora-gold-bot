@@ -38,35 +38,30 @@ class GoldUltraEngine:
                 sl.append((i, l[i]))
         return sh, sl
 
+    def _atr_ratio(self):
+        h, l, c = self.ltf['high'][:-1], self.ltf['low'][:-1], self.ltf['close'][:-1]
+        if len(c) < 25:
+            return 1.0
+        tr = np.maximum(h[1:] - l[1:], np.maximum(np.abs(h[1:] - c[:-1]), np.abs(l[1:] - c[:-1])))
+        atr_now = float(np.mean(tr[-5:]))
+        atr_avg = max(float(np.mean(tr[-25:])), 1e-7)
+        return atr_now / atr_avg
+
     def analyze_macro_cycles_and_fib(self):
         sh, sl = self._swings(self.h4, 3, 2)
         c_h4 = self.h4['close']
         ema50 = self._ema(c_h4, 50)
-        ema200 = self._ema(c_h4, min(200, len(c_h4)))
 
         h4_bias = "NEUTRAL"
-        h4_desc = "نطاق عرضي على H4"
         if sh and sl:
             last_h, last_l = sh[-1][1], sl[-1][1]
             curr = c_h4[-2] if len(c_h4) >= 2 else c_h4[-1]
             if curr < last_l:
                 h4_bias = "BEARISH"
-                h4_desc = f"إغلاق H4 ({curr:.5f}) تحت آخر قاع ({last_l:.5f})"
             elif curr > last_h:
                 h4_bias = "BULLISH"
-                h4_desc = f"إغلاق H4 ({curr:.5f}) فوق آخر قمة ({last_h:.5f})"
             else:
                 h4_bias = "BULLISH_WEAK" if curr > ema50[-2] else "BEARISH_WEAK"
-                h4_desc = f"داخل هيكل H4 ({'أعلى' if 'BULL' in h4_bias else 'أدنى'} EMA50)"
-
-        recent_range = np.max(self.ltf['high'][-30:-1]) - np.min(self.ltf['low'][-30:-1])
-        prev_range = max(np.max(self.ltf['high'][-60:-30]) - np.min(self.ltf['low'][-60:-30]), 1e-7)
-        if recent_range < prev_range * 0.65:
-            cycle = "ACCUMULATION_OR_DISTRIBUTION"
-        elif self.ltf['close'][-2] > self.ltf['close'][-15] and ema50[-1] >= ema200[-1]:
-            cycle = "MARKUP_UPTREND"
-        else:
-            cycle = "MARKDOWN_DOWNTREND"
 
         swing_hi = np.max(self.ltf['high'][-50:-1])
         swing_lo = np.min(self.ltf['low'][-50:-1])
@@ -77,27 +72,28 @@ class GoldUltraEngine:
         curr_p = self.ltf['close'][-2]
         in_golden_pocket = (fib_786 <= curr_p <= fib_50)
 
-        return {
-            "h4_bias": h4_bias, "h4_desc": h4_desc, "cycle": cycle,
-            "fib_618": round(fib_618, 5), "in_golden_pocket": in_golden_pocket
-        }
+        return {"h4_bias": h4_bias, "fib_618": round(fib_618, 5), "in_golden_pocket": in_golden_pocket}
 
     def analyze_classic_patterns_and_traps(self):
         o, h, l, c = self.ltf['open'], self.ltf['high'], self.ltf['low'], self.ltf['close']
         sub = {k: v[:-1] for k, v in self.ltf.items() if k != 'dt'}
         sh, sl = self._swings(sub, 2, 2)
+        n = len(sub['close'])
 
         pattern = "NONE"
         trap = "NONE"
-        tol = float(c[-2]) * 0.0005  # تسامح نسبي 0.05% يناسب الذهب والفوركس
+        tol = float(c[-2]) * 0.0005
 
-        if len(sh) >= 2:
+        # اشتراط حداثة النموذج (القمة/القاع الثاني ضمن آخر 8 شموع والكسر في الشمعة المغلقة الأخيرة)
+        if len(sh) >= 2 and (n - 1 - sh[-1][0]) <= 8:
             h1, h2 = sh[-2][1], sh[-1][1]
-            if abs(h1 - h2) <= tol and c[-2] < min(l[sh[-2][0]:sh[-1][0]]):
+            neckline = min(l[sh[-2][0]:sh[-1][0]])
+            if abs(h1 - h2) <= tol and c[-2] < neckline and c[-3] >= neckline:
                 pattern = "DOUBLE_TOP"
-        if len(sl) >= 2:
+        if len(sl) >= 2 and (n - 1 - sl[-1][0]) <= 8:
             l1, l2 = sl[-2][1], sl[-1][1]
-            if abs(l1 - l2) <= tol and c[-2] > max(h[sl[-2][0]:sl[-1][0]]):
+            neckline = max(h[sl[-2][0]:sl[-1][0]])
+            if abs(l1 - l2) <= tol and c[-2] > neckline and c[-3] <= neckline:
                 pattern = "DOUBLE_BOTTOM"
 
         body1 = abs(c[-2] - o[-2])
@@ -106,11 +102,9 @@ class GoldUltraEngine:
         lower_wick = min(o[-2], c[-2]) - l[-2]
 
         candle_type = "NORMAL"
-        if body1 / rng1 <= 0.12:
-            candle_type = "DOJI"
-        elif lower_wick >= body1 * 2.2 and upper_wick <= body1 * 0.5:
+        if lower_wick >= body1 * 2.2 and upper_wick <= body1 * 0.5 and body1 / rng1 > 0.08:
             candle_type = "HAMMER_OR_BULL_PINBAR"
-        elif upper_wick >= body1 * 2.2 and lower_wick <= body1 * 0.5:
+        elif upper_wick >= body1 * 2.2 and lower_wick <= body1 * 0.5 and body1 / rng1 > 0.08:
             candle_type = "SHOOTING_STAR_OR_BEAR_PINBAR"
         elif c[-2] > o[-2] and c[-3] < o[-3] and c[-2] >= o[-3] and o[-2] <= c[-3]:
             candle_type = "BULLISH_ENGULFING"
@@ -137,17 +131,20 @@ class GoldUltraEngine:
         zone = "DISCOUNT" if c[-2] < eq else "PREMIUM"
 
         sweep, structure, fvg, ob = "NONE", "NONE", "NONE", "NONE"
+        # سحب السيولة في الشمعة المغلقة الأخيرة فقط
         if sh and h[-2] > sh[-1][1] and c[-2] < sh[-1][1]:
             sweep = "BEARISH_LIQUIDITY_RAID"
         if sl and l[-2] < sl[-1][1] and c[-2] > sl[-1][1]:
             sweep = "BULLISH_LIQUIDITY_RAID"
 
+        # كسر الهيكل BOS/MSS لحظة الكسر الفعلي (الشمعة المغلقة الأخيرة كسرت والسابقة لم تكسر)
         if len(sh) >= 2 and len(sl) >= 2:
-            if c[-2] > sh[-1][1]:
+            if c[-2] > sh[-1][1] and c[-3] <= sh[-1][1]:
                 structure = "MSS_CHOCH_BULL" if sh[-1][1] < sh[-2][1] else "BOS_BULL"
-            elif c[-2] < sl[-1][1]:
+            elif c[-2] < sl[-1][1] and c[-3] >= sl[-1][1]:
                 structure = "MSS_CHOCH_BEAR" if sl[-1][1] > sl[-2][1] else "BOS_BEAR"
 
+        # فجوة FVG حديثة
         if l[-2] > h[-4] and c[-3] > o[-3]:
             fvg = "BULLISH_FVG"
         elif h[-2] < l[-4] and c[-3] < o[-3]:
@@ -165,8 +162,7 @@ class GoldUltraEngine:
         c, h, l, v = self.ltf['close'][-61:-1], self.ltf['high'][-61:-1], self.ltf['low'][-61:-1], self.ltf['volume'][-61:-1]
         p_min, p_max = np.min(l), np.max(h)
         if p_max == p_min:
-            return {"poc": p_max, "buy_pct": 50.0, "mfi": 50.0}
-
+            return {"poc": p_max, "buy_pct": 50.0}
         hist, edges = np.histogram(c, bins=24, range=(p_min, p_max), weights=v)
         poc_idx = int(np.argmax(hist))
         poc = (edges[poc_idx] + edges[poc_idx + 1]) / 2.0
@@ -176,72 +172,76 @@ class GoldUltraEngine:
         b_vol = np.sum(self.ltf['volume'][-11:-1] * buy_r)
         s_vol = np.sum(self.ltf['volume'][-11:-1] * (1.0 - buy_r))
         buy_pct = (b_vol / max(b_vol + s_vol, 1e-7)) * 100.0
-
         return {"poc": round(poc, 5), "buy_pct": round(float(buy_pct), 1)}
 
     def evaluate_gold(self) -> dict:
+        # 1. حظر ساعات التمديد (Rollover: 21:00 - 23:59 UTC)
+        utc_hr = datetime.datetime.now(datetime.timezone.utc).hour
+        if 21 <= utc_hr <= 23:
+            return {"signal": "WAIT", "confidence": 50, "notes": ["🛑 فترة التمديد الليلي (Rollover) - سبريد مرتفع وسيولة ضعيفة"]}
+
+        # 2. فلتر التذبذب ATR (منع الدخول في سوق ميت)
+        atr_r = self._atr_ratio()
+        if atr_r < 0.55:
+            return {"signal": "WAIT", "confidence": 50, "notes": [f"😴 تذبذب السوق منخفض جداً (ATR {atr_r:.2f}x)"]}
+
         call_pts, put_pts = 0.0, 0.0
         notes = []
-        has_structural_trigger = False
+        has_fresh_trigger = False
         curr = float(self.ltf["close"][-2])
 
         m = self.analyze_macro_cycles_and_fib()
         h4 = m["h4_bias"]
         if "BULLISH" in h4:
-            call_pts += 1.5 if "WEAK" not in h4 else 0.8
+            call_pts += 1.4 if "WEAK" not in h4 else 0.7
             notes.append(f"📈 اتجاه H4 صاعد ({h4})")
         elif "BEARISH" in h4:
-            put_pts += 1.5 if "WEAK" not in h4 else 0.8
+            put_pts += 1.4 if "WEAK" not in h4 else 0.7
             notes.append(f"📉 اتجاه H4 هابط ({h4})")
 
         if m["in_golden_pocket"]:
             if "BULLISH" in h4:
-                call_pts += 1.5
+                call_pts += 1.2
                 notes.append(f"✨ ارتداد من الجيب الذهبي Fib 0.618 ({m['fib_618']})")
             elif "BEARISH" in h4:
-                put_pts += 1.5
+                put_pts += 1.2
                 notes.append(f"✨ ارتداد من الجيب الذهبي Fib 0.618 ({m['fib_618']})")
 
         c = self.analyze_classic_patterns_and_traps()
         if c["trap"] == "BEAR_TRAP_FAKEOUT":
-            call_pts += 2.5
-            has_structural_trigger = True
-            notes.append("🪤 مصيدة بيعية (كسر كاذب للأسفل)")
+            call_pts += 2.6
+            has_fresh_trigger = True
+            notes.append("🪤 مصيدة بيعية حديثة (كسر كاذب للأسفل)")
         elif c["trap"] == "BULL_TRAP_FAKEOUT":
-            put_pts += 2.5
-            has_structural_trigger = True
-            notes.append("🪤 مصيدة شرائية (كسر كاذب للأعلى)")
+            put_pts += 2.6
+            has_fresh_trigger = True
+            notes.append("🪤 مصيدة شرائية حديثة (كسر كاذب للأعلى)")
 
         if "BULLISH" in c["candle_type"] or "HAMMER" in c["candle_type"]:
-            call_pts += 1.2
+            call_pts += 1.1
             notes.append(f"🕯️ شمعة انعكاس صاعدة ({c['candle_type']})")
         elif "BEARISH" in c["candle_type"] or "SHOOTING" in c["candle_type"]:
-            put_pts += 1.2
+            put_pts += 1.1
             notes.append(f"🕯️ شمعة انعكاس هابطة ({c['candle_type']})")
 
         if c["chart_pattern"] == "DOUBLE_BOTTOM":
-            call_pts += 1.8
-            has_structural_trigger = True
-            notes.append("📐 نموذج قاع مزدوج صاعد")
+            call_pts += 2.0
+            has_fresh_trigger = True
+            notes.append("📐 اختراق خط عنق قاع مزدوج حديث")
         elif c["chart_pattern"] == "DOUBLE_TOP":
-            put_pts += 1.8
-            has_structural_trigger = True
-            notes.append("📐 نموذج قمة مزدوجة هابط")
+            put_pts += 2.0
+            has_fresh_trigger = True
+            notes.append("📐 كسر خط عنق قمة مزدوجة حديثة")
 
         ict = self.analyze_ict_smc_full()
-        if ict["zone"] == "DISCOUNT":
-            call_pts += 0.8
-        elif ict["zone"] == "PREMIUM":
-            put_pts += 0.8
-
         for val, weight, label in [
-            (ict["sweep"], 2.4, "💧 سحب سيولة"),
-            (ict["ob"], 1.8, "🧱 أوردر بلوك"),
-            (ict["fvg"], 1.6, "⚡ فجوة FVG"),
-            (ict["structure"], 1.8, "🏛️ كسر هيكل"),
+            (ict["sweep"], 2.5, "💧 سحب سيولة فوري"),
+            (ict["structure"], 2.2, "🏛️ كسر هيكل لحظي"),
+            (ict["fvg"], 1.8, "⚡ فجوة FVG حديثة"),
+            (ict["ob"], 1.6, "🧱 أوردر بلوك"),
         ]:
             if val != "NONE":
-                has_structural_trigger = True
+                has_fresh_trigger = True
                 if "BULL" in val:
                     call_pts += weight
                     notes.append(f"{label} صاعد ({val})")
@@ -250,32 +250,31 @@ class GoldUltraEngine:
                     notes.append(f"{label} هابط ({val})")
 
         vp = self.analyze_volume_profile_full()
-        vol_weight = 1.2 if self.has_real_vol else 0.6
-        if curr > vp["poc"] and vp["buy_pct"] >= 55:
+        vol_weight = 1.0 if self.has_real_vol else 0.5
+        if curr > vp["poc"] and vp["buy_pct"] >= 56:
             call_pts += vol_weight
             notes.append(f"📊 فوق POC ({vp['poc']}) بزخم شراء {vp['buy_pct']}%")
-        elif curr < vp["poc"] and vp["buy_pct"] <= 45:
+        elif curr < vp["poc"] and vp["buy_pct"] <= 44:
             put_pts += vol_weight
             notes.append(f"📊 تحت POC ({vp['poc']}) بضغط بيع {100 - vp['buy_pct']:.1f}%")
 
-        total = call_pts + put_pts
+        # حساب درجة التوافق (Confluence Score) بواقعية
         diff = abs(call_pts - put_pts)
-        raw_conf = int(round(50 + (diff / max(total, 0.1)) * 48))
+        score_pct = int(round(min(95, 50 + diff * 8.5)))
 
-        # شرط إلزامي: وجود محفز هيكلي حقيقي + فارق نقاط واضح
-        if not has_structural_trigger or total < 3.2 or diff < 2.2 or raw_conf < 70:
+        if not has_fresh_trigger or diff < 2.4 or score_pct < 70:
             sig = "WAIT"
-            conf = min(65, raw_conf)
-            if not has_structural_trigger:
-                notes.insert(0, "⏳ لا يوجد سحب سيولة أو كسر هيكل مؤكد حالياً")
+            conf = min(64, score_pct)
+            if not has_fresh_trigger:
+                notes.insert(0, "⏳ انتظار محفز هيكلي حديث (سحب سيولة أو كسر هيكل في الشمعة الأخيرة)")
         elif call_pts > put_pts:
             sig = "CALL"
-            conf = min(96, raw_conf)
+            conf = score_pct
         else:
             sig = "PUT"
-            conf = min(96, raw_conf)
+            conf = score_pct
 
         if not notes:
-            notes.append("⚖️ توازن في السيولة والمؤشرات (انتظار تأكيد الاتجاه)")
+            notes.append("⚖️ توازن في السيولة والمؤشرات")
 
         return {"signal": sig, "confidence": conf, "notes": notes}

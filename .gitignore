@@ -1,6 +1,5 @@
 *.log
 *.db
 *.json
+*env*
 __pycache__/
-.ff_cal_cache.json
-.fx_news_cache.json
