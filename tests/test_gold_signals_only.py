@@ -59,11 +59,12 @@ def test_signals_only_outbox_delivery_is_idempotent_and_has_no_execution_side_ef
     from gold_bot.outbox import enqueue
     from gold_bot.telegram_outbox import dispatch_telegram_outbox
 
-    sent = []
-
     class FakeBot:
+        def __init__(self):
+            self.sent = []
+
         async def send_message(self, **kwargs):
-            sent.append(kwargs)
+            self.sent.append(kwargs)
 
     monkeypatch.setattr(
         "gold_bot.telegram_outbox.SafetyGate.require_telegram_send",
@@ -104,9 +105,9 @@ def test_signals_only_outbox_delivery_is_idempotent_and_has_no_execution_side_ef
 
     assert first_dispatch == {"claimed": 1, "delivered": 1, "retried": 0}
     assert replay_dispatch == {"claimed": 0, "delivered": 0, "retried": 0}
-    assert len(sent) == 1
-    assert len(restarted_bot.sent) == 0
-    assert "Mode: SIGNALS ONLY" in sent[0]["text"]
+    assert len(first_bot.sent) == 1
+    assert restarted_bot.sent == []
+    assert "Mode: SIGNALS ONLY" in first_bot.sent[0]["text"]
 
 
 def test_signals_only_scanner_persists_broadcast_candidate_without_execution(
