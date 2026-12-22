@@ -78,7 +78,7 @@ def test_signals_only_outbox_delivery_is_idempotent_and_has_no_execution_side_ef
             "text": (
                 "Signal: PUT\nMode: SIGNALS ONLY\n"
                 "Execution: NOT_APPLICABLE\n"
-                "Commission status: INCOMPLETE"
+                "Performance basis: gross signal price movement only"
             ),
         }]
     }
@@ -161,20 +161,21 @@ def test_signals_only_scanner_persists_broadcast_candidate_without_execution(
     )
     monkeypatch.setattr(
         gold, "validate_signal_performance_config",
-        lambda symbols: (True, "signal-performance configuration valid"),
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("spread configuration must not be required")
+        ),
     )
     monkeypatch.setattr(
         gold, "evaluate_signal_performance_risk",
         lambda *args, **kwargs: {
             "allowed": True,
-            "reason": "Daily spread-only signal-performance risk OK.",
+            "reason": "Gross signal performance risk OK.",
             "trades": 0,
             "gross_return_pct": 0.0,
-            "spread_cost_pct": 0.0,
-            "return_after_spread_pct": 0.0,
             "max_drawdown_pct": 0.0,
-            "commission_status": "INCOMPLETE",
+            "commission_status": "NOT_REQUIRED",
             "execution_eligibility": "NOT_APPLICABLE",
+            "performance_basis": "gross_signal_price_movement_only",
         },
     )
     monkeypatch.setattr(
@@ -188,7 +189,6 @@ def test_signals_only_scanner_persists_broadcast_candidate_without_execution(
     async def scenario():
         with engine_environment_scope({
             "GOLD_SIGNALS_ONLY": "1",
-            "GOLD_SIGNAL_COSTS_JSON": '{"XAU/USD":{"spread_price":0.12}}',
             "GOLD_EXECUTION_COSTS_JSON": "",
             "GOLD_RISK_MAX_DAILY_DRAWDOWN_PCT": "2.0",
             "ZAQORA_UNIFIED_MODE": "1",

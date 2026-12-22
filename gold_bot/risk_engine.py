@@ -77,33 +77,21 @@ def execution_commission_status(
     return "CONFIGURED"
 
 
+
 def validate_signal_performance_config(
     required_symbols: tuple[str, ...] = (), *, environ=None
 ) -> tuple[bool, str]:
-    """Validate signal-performance risk using spread only, never execution commission."""
+    """Validate the signal drawdown limit; signal analysis requires no spread."""
     try:
         limit = float(
             _engine_setting("RISK_MAX_DAILY_DRAWDOWN_PCT", "2.0", environ)
             or "2.0"
         )
-        costs = json.loads(_signal_costs_json(environ))
-        if not math.isfinite(limit) or limit <= 0 or not isinstance(costs, dict):
-            raise ValueError("invalid signal-performance risk configuration")
-        missing = []
-        for symbol in required_symbols:
-            cfg = costs.get(symbol)
-            try:
-                spread = float(cfg["spread_price"])
-                if not math.isfinite(spread) or spread < 0:
-                    raise ValueError("invalid spread")
-            except (KeyError, TypeError, ValueError, OverflowError):
-                missing.append(symbol)
-        if missing:
-            return False, "missing/invalid signal spread for " + ", ".join(sorted(missing))
+        if not math.isfinite(limit) or limit <= 0:
+            raise ValueError("invalid drawdown limit")
         return True, "signal-performance configuration valid"
-    except (TypeError, ValueError, OverflowError, json.JSONDecodeError):
-        return False, "invalid drawdown limit or GOLD_SIGNAL_COSTS_JSON"
-
+    except (TypeError, ValueError, OverflowError):
+        return False, "invalid signal-performance drawdown limit"
 
 def validate_risk_config(
     required_symbols: tuple[str, ...] = (), *, environ=None
@@ -347,32 +335,29 @@ def calculate_daily_risk(
     }
 
 
+
 def calculate_signal_performance_risk(
     rows: list[tuple],
-    signal_costs: dict,
+    signal_costs: dict | None = None,
     max_drawdown_pct: float = 2.0,
     *,
-    commission_status: str = "INCOMPLETE",
+    commission_status: str = "NOT_REQUIRED",
 ) -> dict:
-    """Calculate a spread-only signal-performance proxy, not broker net return."""
+    """Calculate gross signal-price performance without spread or commission."""
     equity = peak = 1.0
     max_drawdown = 0.0
-    gross_total = spread_total = adjusted_total = 0.0
-    unpriced = set()
+    gross_total = 0.0
     processed = rejected_rows = 0
 
     for row in rows:
         try:
             symbol, direction, entry, exit_price, result = row
-        except (TypeError, ValueError):
-            rejected_rows += 1
-            continue
-        try:
             entry = float(entry)
             exit_price = float(exit_price)
         except (TypeError, ValueError, OverflowError):
             rejected_rows += 1
             continue
+
         if (
             not math.isfinite(entry)
             or not math.isfinite(exit_price)
@@ -382,6 +367,7 @@ def calculate_signal_performance_risk(
         ):
             rejected_rows += 1
             continue
+
         expected_result = (
             "TIE" if exit_price == entry
             else "WIN" if (
@@ -393,69 +379,59 @@ def calculate_signal_performance_risk(
         if result != expected_result:
             rejected_rows += 1
             continue
-        cfg = signal_costs.get(symbol) if isinstance(signal_costs, dict) else None
-        if not isinstance(cfg, dict):
-            unpriced.add(str(symbol))
-            continue
-        try:
-            spread_price = float(cfg["spread_price"])
-        except (KeyError, TypeError, ValueError, OverflowError):
-            unpriced.add(str(symbol))
-            continue
-        if not math.isfinite(spread_price) or spread_price < 0:
-            unpriced.add(str(symbol))
-            continue
 
         gross = (
-            (exit_price - entry) if direction == "CALL" else (entry - exit_price)
+            (exit_price - entry) if direction == "CALL"
+            else (entry - exit_price)
         ) / entry * 100.0
-        spread_pct = spread_price / entry * 100.0
-        after_spread = gross - spread_pct
+
         gross_total += gross
-        spread_total += spread_pct
-        adjusted_total += after_spread
-        equity = max(0.0, equity + after_spread / 100.0)
+        equity = max(0.0, equity + gross / 100.0)
         peak = max(peak, equity)
         drawdown = (equity / peak - 1.0) * 100.0 if peak else -100.0
         max_drawdown = min(max_drawdown, drawdown)
         processed += 1
 
-    costs_complete = not unpriced and rejected_rows == 0
+    try:
+        limit = float(max_drawdown_pct)
+        limit_valid = math.isfinite(limit) and limit > 0
+    except (TypeError, ValueError, OverflowError):
+        limit = 0.0
+        limit_valid = False
+
+    data_valid = rejected_rows == 0
     allowed = (
-        costs_complete
-        and math.isfinite(float(max_drawdown_pct))
-        and float(max_drawdown_pct) > 0
-        and max_drawdown > -abs(float(max_drawdown_pct))
+        data_valid
+        and limit_valid
+        and max_drawdown > -abs(limit)
     )
+
     reasons = []
-    if unpriced:
-        reasons.append(
-            "Missing/invalid signal spread configuration for: "
-            + ", ".join(sorted(unpriced))
-        )
     if rejected_rows:
-        reasons.append(f"Rejected invalid signal-performance row(s): {rejected_rows}.")
-    if costs_complete and not allowed:
+        reasons.append(
+            f"Rejected invalid signal-performance row(s): {rejected_rows}."
+        )
+    if not limit_valid:
+        reasons.append("Invalid signal-performance drawdown limit.")
+    if data_valid and limit_valid and not allowed:
         reasons.append(
             f"Daily signal-performance drawdown limit reached ({max_drawdown:.3f}%)."
         )
     if not reasons:
-        reasons.append("Daily spread-only signal-performance risk OK.")
+        reasons.append("Daily gross signal-performance risk OK.")
+
     return {
         "allowed": allowed,
         "reason": " ".join(reasons),
         "trades": processed,
         "rejected_rows": rejected_rows,
         "gross_return_pct": gross_total,
-        "spread_cost_pct": spread_total,
-        "return_after_spread_pct": adjusted_total,
         "max_drawdown_pct": max_drawdown,
-        "costs_complete": costs_complete,
-        "unpriced_symbols": sorted(unpriced),
-        "max_daily_drawdown_pct": abs(float(max_drawdown_pct)),
-        "commission_status": commission_status,
+        "data_valid": data_valid,
+        "max_daily_drawdown_pct": abs(limit),
+        "commission_status": "NOT_REQUIRED",
         "execution_eligibility": "NOT_APPLICABLE",
-        "performance_basis": "spread_included_commission_excluded_signal_proxy",
+        "performance_basis": "gross_signal_price_movement_only",
     }
 
 
@@ -467,8 +443,7 @@ def evaluate_signal_performance_risk(
     signal_costs_json: str | None = None,
     required_symbols: tuple[str, ...] = (),
 ) -> dict:
-    """Evaluate daily spread-only signal risk while keeping execution costs separate."""
-    raw_costs = signal_costs_json if signal_costs_json is not None else _signal_costs_json()
+    """Evaluate gross signal performance from the read-only signal ledger."""
     limit = 2.0
     try:
         limit = float(
@@ -476,14 +451,9 @@ def evaluate_signal_performance_risk(
             if max_drawdown_pct is not None
             else (_engine_setting("RISK_MAX_DAILY_DRAWDOWN_PCT", "2.0") or "2.0")
         )
-        costs = json.loads(raw_costs)
-        if not isinstance(costs, dict) or not math.isfinite(limit) or limit <= 0:
-            raise ValueError("invalid signal-performance configuration")
-        for symbol in required_symbols:
-            cfg = costs.get(symbol)
-            spread = float(cfg["spread_price"])
-            if not math.isfinite(spread) or spread < 0:
-                raise ValueError("invalid required signal spread")
+        if not math.isfinite(limit) or limit <= 0:
+            raise ValueError("invalid signal-performance drawdown limit")
+
         current = int(
             now if now is not None
             else dt.datetime.now(dt.timezone.utc).timestamp()
@@ -495,6 +465,7 @@ def evaluate_signal_performance_risk(
         )
         if not bot_names:
             raise ValueError("bot identity is required")
+
         placeholders = ",".join("?" for _ in bot_names)
         uri = Path(db_path).expanduser().resolve().as_uri() + "?mode=ro"
         with sqlite3.connect(uri, uri=True, timeout=5) as conn:
@@ -509,13 +480,13 @@ def evaluate_signal_performance_risk(
                     ORDER BY event_ts, event_id""",
                 (day_start, day_start + 86400, *bot_names),
             ).fetchall()
-        return calculate_signal_performance_risk(
-            rows,
-            costs,
-            limit,
-            commission_status=execution_commission_status(required_symbols),
-        )
-    except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, OverflowError, json.JSONDecodeError) as exc:
+
+        return calculate_signal_performance_risk(rows, None, limit)
+
+    except (
+        OSError, sqlite3.Error, ValueError, TypeError,
+        KeyError, OverflowError
+    ) as exc:
         return {
             "allowed": False,
             "reason": (
@@ -525,32 +496,30 @@ def evaluate_signal_performance_risk(
             "trades": 0,
             "rejected_rows": 0,
             "gross_return_pct": 0.0,
-            "spread_cost_pct": 0.0,
-            "return_after_spread_pct": 0.0,
             "max_drawdown_pct": 0.0,
-            "costs_complete": False,
-            "unpriced_symbols": list(required_symbols),
-            "max_daily_drawdown_pct": abs(limit),
-            "commission_status": execution_commission_status(required_symbols),
+            "data_valid": False,
+            "max_daily_drawdown_pct": (
+                abs(limit) if math.isfinite(limit) and limit > 0 else 2.0
+            ),
+            "commission_status": "NOT_REQUIRED",
             "execution_eligibility": "NOT_APPLICABLE",
-            "performance_basis": "spread_included_commission_excluded_signal_proxy",
+            "performance_basis": "gross_signal_price_movement_only",
         }
 
 
+
 def format_signal_performance_report(report: dict, bot_name: str) -> str:
-    """Describe spread-only signal performance without implying broker net P&L."""
+    """Describe gross signal-price performance, not broker net P&L."""
     return (
         f"\n\n📊 {bot_name} — Signal Performance Proxy\n"
         f"Signals evaluated: {int(report.get('trades', 0))}\n"
         f"Gross signal return: {float(report.get('gross_return_pct', 0.0)):.4f}%\n"
-        f"Spread cost included: {float(report.get('spread_cost_pct', 0.0)):.4f}%\n"
-        f"Return after spread only: {float(report.get('return_after_spread_pct', 0.0)):.4f}%\n"
         f"Max signal-proxy drawdown: {float(report.get('max_drawdown_pct', 0.0)):.4f}%\n"
-        f"Commission status: {report.get('commission_status', 'INCOMPLETE')}\n"
-        "Commission excluded — this is not broker net return.\n"
+        "Performance basis: gross signal price movement only.\n"
+        "Spread and commission are not deducted.\n"
+        "This is not broker net P&L.\n"
         "Execution eligibility: NOT_APPLICABLE."
     )
-
 
 def evaluate_daily_risk(
     db_path: str | Path,

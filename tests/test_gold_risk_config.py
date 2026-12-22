@@ -3,6 +3,7 @@ from gold_bot import risk_engine
 
 
 def test_gold_direction_is_blocked_when_risk_config_is_invalid(monkeypatch):
+    monkeypatch.setattr(gold, "_gold_signals_only_enabled", lambda: False)
     monkeypatch.setattr(gold, "validate_risk_config", lambda symbols: (False, "missing XAU/USD costs"))
     monkeypatch.setattr(gold, "evaluate_daily_risk", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("risk evaluation must not run")))
     direction, report = gold._apply_gold_risk("CALL", "candidate signal")
@@ -41,12 +42,11 @@ def test_risk_validation_uses_explicit_snapshot_instead_of_runtime_environment(m
 
 
 
-def test_signals_only_spread_config_does_not_require_execution_commission():
+def test_signals_only_validation_does_not_require_spread_configuration():
     from gold_bot.config import engine_environment_scope
 
     with engine_environment_scope({
         "GOLD_SIGNALS_ONLY": "1",
-        "GOLD_SIGNAL_COSTS_JSON": '{"XAU/USD":{"spread_price":0.12}}',
         "GOLD_EXECUTION_COSTS_JSON": "",
         "GOLD_RISK_MAX_DAILY_DRAWDOWN_PCT": "2.0",
         "ZAQORA_UNIFIED_MODE": "1",
@@ -54,23 +54,25 @@ def test_signals_only_spread_config_does_not_require_execution_commission():
         assert risk_engine.validate_signal_performance_config(("XAU/USD",)) == (
             True, "signal-performance configuration valid"
         )
-        assert risk_engine.execution_commission_status(("XAU/USD",)) == "INCOMPLETE"
 
 
-def test_signals_only_signal_performance_includes_spread_and_excludes_commission():
+def test_signals_only_signal_performance_uses_gross_movement_only():
     report = risk_engine.calculate_signal_performance_risk(
         [("XAU/USD", "CALL", 100.0, 101.0, "WIN")],
-        {"XAU/USD": {"spread_price": 0.12}},
+        None,
         2.0,
     )
 
     assert report["allowed"] is True
     assert report["gross_return_pct"] == 1.0
-    assert report["spread_cost_pct"] == 0.12
-    assert report["return_after_spread_pct"] == 0.88
-    assert report["commission_status"] == "INCOMPLETE"
+    assert report["data_valid"] is True
+    assert "costs_complete" not in report
+    assert "unpriced_symbols" not in report
+    assert report["commission_status"] == "NOT_REQUIRED"
     assert report["execution_eligibility"] == "NOT_APPLICABLE"
-    assert report["performance_basis"] == "spread_included_commission_excluded_signal_proxy"
+    assert report["performance_basis"] == "gross_signal_price_movement_only"
+    assert "spread_cost_pct" not in report
+    assert "return_after_spread_pct" not in report
     assert "commission_bps_round_turn" not in str(report)
 
 
@@ -102,7 +104,6 @@ def test_signals_only_daily_signal_performance_reads_ledger_without_commission(t
 
     with engine_environment_scope({
         "GOLD_SIGNALS_ONLY": "1",
-        "GOLD_SIGNAL_COSTS_JSON": '{"XAU/USD":{"spread_price":0.12}}',
         "GOLD_EXECUTION_COSTS_JSON": "",
         "GOLD_RISK_MAX_DAILY_DRAWDOWN_PCT": "2.0",
         "ZAQORA_UNIFIED_MODE": "1",
@@ -113,9 +114,13 @@ def test_signals_only_daily_signal_performance_reads_ledger_without_commission(t
 
     assert report["allowed"] is True
     assert report["trades"] == 1
-    assert report["spread_cost_pct"] == 0.12
-    assert report["commission_status"] == "INCOMPLETE"
+    assert report["gross_return_pct"] == 1.0
+    assert report["data_valid"] is True
+    assert "costs_complete" not in report
+    assert "unpriced_symbols" not in report
+    assert report["commission_status"] == "NOT_REQUIRED"
     assert report["execution_eligibility"] == "NOT_APPLICABLE"
+    assert report["performance_basis"] == "gross_signal_price_movement_only"
 
 
 def test_legacy_mode_remains_fail_closed_when_execution_costs_are_missing():

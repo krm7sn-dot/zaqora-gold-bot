@@ -200,7 +200,8 @@ def test_gold_health_reports_signals_only_decision_and_execution_status(tmp_path
 
     assert snapshot["signal_decision"] == "PUT"
     assert snapshot["execution_eligibility"] == "NOT_APPLICABLE"
-    assert snapshot["commission_status"] == "INCOMPLETE"
+    assert snapshot["commission_status"] == "NOT_REQUIRED"
     assert "Mode: SIGNALS ONLY" in report
     assert "Execution eligibility: NOT_APPLICABLE" in report
-    assert "Signal performance costs: spread included / commission excluded" in report
+    assert "Commission status: NOT_REQUIRED" in report
+    assert "Signal performance basis: gross price movement only; no spread/commission deducted." in report
