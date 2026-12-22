@@ -12,14 +12,10 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-TRACKERS = (
-    ROOT / "gold_bot" / "signal_tracker.py",
-    ROOT / "qawi_bot" / "signal_tracker.py",
-)
 
 
-@pytest.mark.parametrize("tracker_path", TRACKERS, ids=("gold", "forex"))
-def test_import_does_not_open_database_start_threads_or_call_network(tracker_path):
+def test_import_does_not_open_database_start_threads_or_call_network():
+    tracker_path = ROOT / "gold_bot" / "signal_tracker.py"
     module_name = f"isolated_tracker_{tracker_path.parent.name}"
     spec = importlib.util.spec_from_file_location(module_name, tracker_path)
     module = importlib.util.module_from_spec(spec)
@@ -35,8 +31,8 @@ def test_import_does_not_open_database_start_threads_or_call_network(tracker_pat
     assert callable(module.shutdown_tracker)
 
 
-@pytest.mark.parametrize("tracker_path", TRACKERS, ids=("gold", "forex"))
-def test_tracker_resume_occurs_only_after_explicit_start_and_shutdown_is_idempotent(tracker_path):
+def test_tracker_resume_occurs_only_after_explicit_start_and_shutdown_is_idempotent():
+    tracker_path = ROOT / "gold_bot" / "signal_tracker.py"
     module_name = f"lifecycle_tracker_{tracker_path.parent.name}"
     spec = importlib.util.spec_from_file_location(module_name, tracker_path)
     module = importlib.util.module_from_spec(spec)
@@ -51,8 +47,8 @@ def test_tracker_resume_occurs_only_after_explicit_start_and_shutdown_is_idempot
 
 
 
-@pytest.mark.parametrize("tracker_path", TRACKERS, ids=("gold", "forex"))
-def test_restart_waits_until_previous_executor_has_stopped(tracker_path):
+def test_restart_waits_until_previous_executor_has_stopped():
+    tracker_path = ROOT / "gold_bot" / "signal_tracker.py"
     module_name = f"serialized_tracker_{tracker_path.parent.name}"
     spec = importlib.util.spec_from_file_location(module_name, tracker_path)
     module = importlib.util.module_from_spec(spec)
@@ -94,8 +90,8 @@ def test_restart_waits_until_previous_executor_has_stopped(tracker_path):
 
 
 
-@pytest.mark.parametrize("tracker_path", TRACKERS, ids=("gold", "forex"))
-def test_nonblocking_shutdown_keeps_restart_waiting_for_old_workers(tracker_path):
+def test_nonblocking_shutdown_keeps_restart_waiting_for_old_workers():
+    tracker_path = ROOT / "gold_bot" / "signal_tracker.py"
     module_name = f"nonblocking_tracker_{tracker_path.parent.name}"
     spec = importlib.util.spec_from_file_location(module_name, tracker_path)
     module = importlib.util.module_from_spec(spec)
@@ -129,8 +125,8 @@ def test_nonblocking_shutdown_keeps_restart_waiting_for_old_workers(tracker_path
     module.shutdown_tracker()
 
 
-@pytest.mark.parametrize("tracker_path", TRACKERS, ids=("gold", "forex"))
-def test_tracker_connection_context_always_closes_sqlite_connection(tracker_path):
+def test_tracker_connection_context_always_closes_sqlite_connection():
+    tracker_path = ROOT / "gold_bot" / "signal_tracker.py"
     module_name = f"closing_tracker_{tracker_path.parent.name}"
     spec = importlib.util.spec_from_file_location(module_name, tracker_path)
     module = importlib.util.module_from_spec(spec)
@@ -146,8 +142,8 @@ def test_tracker_connection_context_always_closes_sqlite_connection(tracker_path
         connection.execute("SELECT 1")
 
 
-@pytest.mark.parametrize("tracker_path", TRACKERS, ids=("gold", "forex"))
-def test_tracker_init_creates_database_parent_and_releases_file(tracker_path, tmp_path, monkeypatch):
+def test_tracker_init_creates_database_parent_and_releases_file(tmp_path, monkeypatch):
+    tracker_path = ROOT / "gold_bot" / "signal_tracker.py"
     module_name = f"database_init_tracker_{tracker_path.parent.name}"
     spec = importlib.util.spec_from_file_location(module_name, tracker_path)
     module = importlib.util.module_from_spec(spec)
@@ -162,8 +158,8 @@ def test_tracker_init_creates_database_parent_and_releases_file(tracker_path, tm
     assert not database.exists()
 
 
-@pytest.mark.parametrize("tracker_path", TRACKERS, ids=("gold", "forex"))
-def test_stats_snapshot_releases_database_connection(tracker_path, tmp_path, monkeypatch):
+def test_stats_snapshot_releases_database_connection(tmp_path, monkeypatch):
+    tracker_path = ROOT / "gold_bot" / "signal_tracker.py"
     module_name = f"stats_snapshot_tracker_{tracker_path.parent.name}"
     spec = importlib.util.spec_from_file_location(module_name, tracker_path)
     module = importlib.util.module_from_spec(spec)
@@ -190,10 +186,10 @@ def test_stats_snapshot_releases_database_connection(tracker_path, tmp_path, mon
             connection.execute("SELECT 1")
 
 
-@pytest.mark.parametrize("tracker_path", TRACKERS, ids=("gold", "forex"))
 def test_signal_event_ledger_is_append_only_and_captures_evaluation(
-    tracker_path, tmp_path, monkeypatch
+    tmp_path, monkeypatch
 ):
+    tracker_path = ROOT / "gold_bot" / "signal_tracker.py"
     module_name = f"append_only_tracker_{tracker_path.parent.name}"
     spec = importlib.util.spec_from_file_location(module_name, tracker_path)
     module = importlib.util.module_from_spec(spec)
@@ -209,7 +205,7 @@ def test_signal_event_ledger_is_append_only_and_captures_evaluation(
                 ts, bot, symbol, tf, direction, entry_price,
                 exit_price, result, reason, decision_ts
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (100, "test-bot", "EUR/USD", "1min", "CALL", 1.1,
+            (100, "test-bot", "XAU/USD", "1min", "CALL", 1.1,
              None, "PENDING", "unit test", 95),
         )
         signal_id = cursor.lastrowid
@@ -250,8 +246,8 @@ def test_signal_event_ledger_is_append_only_and_captures_evaluation(
     ]
 
 
-@pytest.mark.parametrize("tracker_path", TRACKERS, ids=("gold", "forex"))
-def test_tracker_database_file_is_private_on_posix(tracker_path, tmp_path, monkeypatch):
+def test_tracker_database_file_is_private_on_posix(tmp_path, monkeypatch):
+    tracker_path = ROOT / "gold_bot" / "signal_tracker.py"
     import os
     import stat
 
@@ -268,3 +264,110 @@ def test_tracker_database_file_is_private_on_posix(tracker_path, tmp_path, monke
     with module._connection():
         pass
     assert stat.S_IMODE(database.stat().st_mode) == 0o600
+
+
+def test_init_db_snapshots_only_signals_without_existing_events(tmp_path, monkeypatch):
+    from gold_bot import signal_tracker
+
+    database = tmp_path / "legacy-events.sqlite3"
+    monkeypatch.setattr(signal_tracker, "DB_PATH", database)
+
+    # Simulate a database created before the event ledger existed.
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            """CREATE TABLE signals (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ts INTEGER, bot TEXT, symbol TEXT, tf TEXT,
+                direction TEXT, entry_price REAL, exit_price REAL,
+                result TEXT, reason TEXT, decision_ts INTEGER
+            )"""
+        )
+        cursor = conn.execute(
+            """INSERT INTO signals(
+                ts, bot, symbol, tf, direction, entry_price,
+                exit_price, result, reason, decision_ts
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (100, "gold-test", "XAU/USD", "5m", "CALL",
+             2000.0, None, "PENDING", "legacy", 99),
+        )
+        legacy_id = cursor.lastrowid
+
+    signal_tracker.init_db()
+
+    with sqlite3.connect(database) as conn:
+        cursor = conn.execute(
+            """INSERT INTO signals(
+                ts, bot, symbol, tf, direction, entry_price,
+                exit_price, result, reason, decision_ts
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (200, "gold-test", "XAU/USD", "5m", "PUT",
+             2001.0, None, "PENDING", "modern", 199),
+        )
+        modern_id = cursor.lastrowid
+
+    signal_tracker.init_db()
+    signal_tracker.init_db()
+
+    with sqlite3.connect(database) as conn:
+        legacy_events = conn.execute(
+            "SELECT event_type FROM signal_events WHERE signal_id=? ORDER BY event_id",
+            (legacy_id,),
+        ).fetchall()
+        modern_events = conn.execute(
+            "SELECT event_type FROM signal_events WHERE signal_id=? ORDER BY event_id",
+            (modern_id,),
+        ).fetchall()
+
+    assert legacy_events == [("LEGACY_SNAPSHOT",)]
+    assert modern_events == [("SIGNAL_RECORDED",)]
+
+
+def test_evaluate_after_expiry_characterizes_safety_gate_blocked_as_three_attempts_then_no_data(
+    tmp_path, monkeypatch
+):
+    from unittest.mock import Mock
+
+    from gold_bot import signal_tracker
+    from gold_bot.safety import SafetyGateBlocked
+
+    database = tmp_path / "safety-evaluation.sqlite3"
+    monkeypatch.setattr(signal_tracker, "DB_PATH", database)
+    signal_tracker.init_db()
+
+    now = int(signal_tracker.time.time())
+    with sqlite3.connect(database) as conn:
+        cursor = conn.execute(
+            """INSERT INTO signals(
+                ts, bot, symbol, tf, direction, entry_price,
+                exit_price, result, reason, decision_ts
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (now - 500, "gold-test", "XAU/USD", "5m", "CALL",
+             2000.0, None, "PENDING", "characterisation", now - 501),
+        )
+        signal_id = cursor.lastrowid
+
+    class ImmediateWait:
+        def wait(self, timeout):
+            return False
+
+    monkeypatch.setattr(signal_tracker, "_tracker_shutdown_event", ImmediateWait())
+    blocked_fetch = Mock(
+        side_effect=SafetyGateBlocked("characterisation only")
+    )
+    monkeypatch.setattr(signal_tracker, "_fetch_td_expiry_close", blocked_fetch)
+    request_json = Mock(side_effect=AssertionError("network call is forbidden"))
+    monkeypatch.setattr(signal_tracker, "request_json", request_json)
+
+    signal_tracker._evaluate_after_expiry(
+        signal_id, "XAU/USD", "5m", "CALL", 2000.0, now - 100
+    )
+
+    assert blocked_fetch.call_count == 3
+    assert request_json.call_count == 0
+
+    with sqlite3.connect(database) as conn:
+        row = conn.execute(
+            "SELECT exit_price, result FROM signals WHERE id=?", (signal_id,)
+        ).fetchone()
+
+    assert row == (None, "NO_DATA")

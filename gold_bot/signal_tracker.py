@@ -85,7 +85,10 @@ def fetch_stats_snapshot():
 
 
 def _td_key() -> str:
-    return engine_env_get("TD_API_KEY", "", _ENGINE_ENV) or engine_env_get("TWELVE_DATA_API_KEY", "", _ENGINE_ENV)
+    environ = current_engine_environment("gold")
+    return engine_env_get("TD_API_KEY", "", environ) or engine_env_get(
+        "TWELVE_DATA_API_KEY", "", environ
+    )
 
 
 def _expiry_timestamp(signal_ts: int, tf: str) -> int:
@@ -500,7 +503,6 @@ def init_db():
                WHERE NOT EXISTS (
                    SELECT 1 FROM signal_events AS e
                    WHERE e.signal_id = s.id
-                     AND e.event_type = 'LEGACY_SNAPSHOT'
                )"""
         )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_signals_bot_recent ON signals(bot, symbol, tf, direction, ts)")

@@ -172,3 +172,13 @@ def test_gold_operational_flags_read_the_active_scope_after_import():
         assert gold_bot._auto_scanner_enabled() is False
         assert gold_bot._broadcast_enabled() is False
         assert gold_bot._admin_id() == 333
+
+
+def test_signal_tracker_td_key_reads_scope_entered_after_import():
+    from gold_bot import signal_tracker
+
+    with engine_environment_scope({"TD_API_KEY": "first-scoped-test-key"}):
+        assert signal_tracker._td_key() == "first-scoped-test-key"
+
+    with engine_environment_scope({"TD_API_KEY": "second-scoped-test-key"}):
+        assert signal_tracker._td_key() == "second-scoped-test-key"
