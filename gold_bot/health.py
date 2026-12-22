@@ -44,12 +44,8 @@ def build_health_snapshot(
                 else "NOT_GENERATED"
             ),
             "execution_eligibility": "NOT_APPLICABLE",
-            "commission_status": (
-                commission_status
-                if commission_status in {"CONFIGURED", "INCOMPLETE"}
-                else "INCOMPLETE"
-            ),
-            "signal_performance_costs": "spread included / commission excluded",
+            "commission_status": "NOT_REQUIRED",
+            "signal_performance_basis": "gross signal price movement only",
         })
     try:
         path = Path(db_path).expanduser()
@@ -123,7 +119,7 @@ def format_health_report(name: str, snapshot: dict[str, Any]) -> str:
             f"Signal decision: {snapshot.get('signal_decision', 'NOT_GENERATED')}",
             "Mode: SIGNALS ONLY",
             "Execution eligibility: NOT_APPLICABLE",
-            f"Commission status: {snapshot.get('commission_status', 'INCOMPLETE')}",
-            "Signal performance costs: spread included / commission excluded",
+            f"Commission status: {snapshot.get('commission_status', 'NOT_REQUIRED')}",
+            "Signal performance basis: gross price movement only; no spread/commission deducted.",
         ])
     return "\n".join(lines)

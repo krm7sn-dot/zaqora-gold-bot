@@ -100,79 +100,101 @@ def test_direct_signal_helper_rejects_directional_messages_before_telegram(direc
 
 
 
-def test_signals_only_keeps_signal_when_execution_commission_is_incomplete(monkeypatch):
+def test_signals_only_keeps_signal_without_spread_or_commission(monkeypatch):
     from gold_bot.config import engine_environment_scope
 
     monkeypatch.setattr(
         gold_bot,
         "validate_signal_performance_config",
-        lambda symbols: (True, "signal-performance configuration valid"),
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("spread configuration must not be required")
+        ),
     )
     monkeypatch.setattr(
         gold_bot,
         "evaluate_signal_performance_risk",
         lambda *args, **kwargs: {
             "allowed": True,
-            "reason": "Daily spread-only signal-performance risk OK.",
+            "reason": "Gross signal performance risk OK.",
             "trades": 0,
             "gross_return_pct": 0.0,
-            "spread_cost_pct": 0.0,
-            "return_after_spread_pct": 0.0,
             "max_drawdown_pct": 0.0,
-            "commission_status": "INCOMPLETE",
+            "commission_status": "NOT_REQUIRED",
             "execution_eligibility": "NOT_APPLICABLE",
+            "performance_basis": "gross_signal_price_movement_only",
         },
     )
     monkeypatch.setattr(
         gold_bot,
         "validate_risk_config",
         lambda *args, **kwargs: (_ for _ in ()).throw(
-            AssertionError("legacy execution-cost validation must not run in signals-only")
+            AssertionError("legacy execution-cost validation must not run")
         ),
     )
     monkeypatch.setattr(
         gold_bot,
         "evaluate_daily_risk",
         lambda *args, **kwargs: (_ for _ in ()).throw(
-            AssertionError("legacy execution-cost risk must not run in signals-only")
+            AssertionError("legacy execution-cost risk must not run")
         ),
     )
 
     with engine_environment_scope({
         "GOLD_SIGNALS_ONLY": "1",
+        "GOLD_SIGNAL_COSTS_JSON": "",
         "GOLD_EXECUTION_COSTS_JSON": "",
+        "GOLD_RISK_MAX_DAILY_DRAWDOWN_PCT": "2.0",
         "ZAQORA_UNIFIED_MODE": "1",
     }):
         direction, report = gold_bot._apply_gold_risk(
-            "PUT", "📌 الإشارة: **PUT**"
+            "PUT", "Signal candidate: PUT"
         )
 
     assert direction == "PUT"
     assert "Signal decision: PUT" in report
     assert "Mode: SIGNALS ONLY" in report
     assert "Execution eligibility: NOT_APPLICABLE" in report
-    assert "Commission status: INCOMPLETE" in report
-    assert "spread included / commission excluded" in report
-    assert "المرشح الأولي قبل Signal Performance Guard" in report
+    assert "Performance basis: gross signal price movement only" in report
+    assert "Commission status: INCOMPLETE" not in report
+    assert "spread included / commission excluded" not in report
 
-
-def test_signals_only_still_blocks_when_signal_spread_config_is_invalid(monkeypatch):
+def test_signals_only_does_not_block_when_spread_config_is_absent(monkeypatch):
     from gold_bot.config import engine_environment_scope
 
     monkeypatch.setattr(
         gold_bot,
         "validate_signal_performance_config",
-        lambda symbols: (False, "missing/invalid signal spread for XAU/USD"),
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("spread configuration must not be required")
+        ),
     )
+    monkeypatch.setattr(
+        gold_bot,
+        "evaluate_signal_performance_risk",
+        lambda *args, **kwargs: {
+            "allowed": True,
+            "reason": "Gross signal performance risk OK.",
+            "trades": 0,
+            "gross_return_pct": 0.0,
+            "max_drawdown_pct": 0.0,
+            "commission_status": "NOT_REQUIRED",
+            "execution_eligibility": "NOT_APPLICABLE",
+            "performance_basis": "gross_signal_price_movement_only",
+        },
+    )
+
     with engine_environment_scope({
         "GOLD_SIGNALS_ONLY": "1",
+        "GOLD_SIGNAL_COSTS_JSON": "",
+        "GOLD_EXECUTION_COSTS_JSON": "",
+        "GOLD_RISK_MAX_DAILY_DRAWDOWN_PCT": "2.0",
         "ZAQORA_UNIFIED_MODE": "1",
     }):
         direction, report = gold_bot._apply_gold_risk(
-            "CALL", "🎯 القرار الموحد: **CALL**"
+            "CALL", "Signal candidate: CALL"
         )
 
-    assert direction == "WAIT"
-    assert "SIGNAL_PERFORMANCE_CONFIG_INVALID" in report
-    assert "Signal decision: WAIT" in report
+    assert direction == "CALL"
+    assert "Signal decision: CALL" in report
+    assert "SIGNAL_PERFORMANCE_CONFIG_INVALID" not in report
     assert "Execution eligibility: NOT_APPLICABLE" in report

@@ -148,6 +148,8 @@ _CACHE = {}
 _HTF_CACHE = {}
 
 
+
+
 def _signals_only_report(
     report: str, direction: str, performance: dict | None = None
 ) -> str:
@@ -161,38 +163,40 @@ def _signals_only_report(
     )
     if performance is not None and "Signal Performance Proxy" not in report:
         report += format_signal_performance_report(performance, "Zaqora Gold")
-    # Refresh only the status block; preserve advisory text appended after it.
+
     status_marker = "\n\nSignal decision:"
     status_start = report.find(status_marker)
     if status_start >= 0:
-        status_end_marker = "Signal performance costs: spread included / commission excluded"
-        status_end = report.find(status_end_marker, status_start)
-        if status_end >= 0:
-            report = (
-                report[:status_start]
-                + report[status_end + len(status_end_marker):]
-            )
+        status_tail = report[status_start + len(status_marker):]
+        end_markers = (
+            "spread and commission not deducted.",
+            "Signal performance costs: spread included / commission excluded",
+        )
+        matches = [
+            (status_tail.find(marker), marker)
+            for marker in end_markers
+            if status_tail.find(marker) >= 0
+        ]
+        if matches:
+            marker_pos, marker = min(matches, key=lambda item: item[0])
+            advisory = status_tail[marker_pos + len(marker):].lstrip("\r\n")
+            report = report[:status_start]
+            if advisory:
+                report += "\n\n" + advisory
+
     report += (
         f"\n\nSignal decision: {direction}\n"
         "Mode: SIGNALS ONLY\n"
         "Execution eligibility: NOT_APPLICABLE\n"
-        f"Commission status: {execution_commission_status(('XAU/USD',))}\n"
-        "Signal performance costs: spread included / commission excluded"
+        "Performance basis: gross signal price movement only; "
+        "spread and commission not deducted."
     )
     return report
-
 
 def _apply_gold_risk(direction: str, report: str) -> tuple[str, str]:
     if _gold_signals_only_enabled():
         if direction not in ("CALL", "PUT"):
             return direction, _signals_only_report(report, direction)
-        config_valid, config_reason = validate_signal_performance_config(("XAU/USD",))
-        if not config_valid:
-            blocked_report = (
-                report + "\n\n⛔ SIGNAL_PERFORMANCE_CONFIG_INVALID: "
-                + config_reason
-            )
-            return "WAIT", _signals_only_report(blocked_report, "WAIT")
         performance = evaluate_signal_performance_risk(
             DB_PATH,
             ("Zaqora Gold", "Zaqora", "Zaqora_Radar"),
@@ -843,8 +847,8 @@ async def post_init(app):
             )
         else:
             logging.info(
-                "GOLD_SIGNALS_ONLY enabled: signal performance uses spread only; "
-                "commission is excluded and execution is NOT_APPLICABLE."
+                "GOLD_SIGNALS_ONLY enabled: performance uses gross signal price "
+                "movement only; spread and commission are not deducted."
             )
     else:
         risk_valid, risk_reason = validate_risk_config(("XAU/USD",))
@@ -1023,7 +1027,11 @@ async def health_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         risk_reason=risk_reason,
         signals_only=signals_only,
         signal_decision=_latest_signal_decision(),
-        commission_status=execution_commission_status(("XAU/USD",)),
+        commission_status=(
+            "NOT_REQUIRED"
+            if signals_only
+            else execution_commission_status(("XAU/USD",))
+        ),
     )
     await message.reply_text(
         format_health_report("Zaqora Gold", snapshot)
