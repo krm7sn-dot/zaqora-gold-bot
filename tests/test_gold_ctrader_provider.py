@@ -396,3 +396,63 @@ def test_diagnostics_scope_allows_only_readonly_demo_ctrader_under_dry_run():
             "5min", 20, environ=env,
             coordinator=Coordinator(), worker=worker,
         )
+
+def test_unexpected_primary_programming_error_is_not_converted_to_fallback():
+    calls = []
+
+    def primary(*args, **kwargs):
+        raise RuntimeError("bug in primary adapter")
+
+    def fallback(*args, **kwargs):
+        calls.append("fallback")
+        return _fresh_candles(volume_source="twelve_data")
+
+    with pytest.raises(RuntimeError, match="bug in primary adapter"):
+        fetch_preferred_gold_candles(
+            "5min", 70, environ=_env(),
+            ctrader_fetcher=primary, fallback_fetcher=fallback,
+        )
+    assert calls == []
+
+
+def test_safety_gate_block_from_primary_is_never_swallowed():
+    calls = []
+
+    def primary(*args, **kwargs):
+        raise SafetyGateBlocked("dry run")
+
+    with pytest.raises(SafetyGateBlocked):
+        fetch_preferred_gold_candles(
+            "5min", 70, environ=_env(),
+            ctrader_fetcher=primary,
+            fallback_fetcher=lambda *args, **kwargs: calls.append("fallback"),
+        )
+    assert calls == []
+
+
+def test_unexpected_fallback_programming_error_is_not_converted_to_empty_data():
+    def primary(*args, **kwargs):
+        raise OSError("cTrader unavailable")
+
+    def fallback(*args, **kwargs):
+        raise RuntimeError("bug in Twelve Data adapter")
+
+    with pytest.raises(RuntimeError, match="bug in Twelve Data adapter"):
+        fetch_preferred_gold_candles(
+            "5min", 70, environ=_env(),
+            ctrader_fetcher=primary, fallback_fetcher=fallback,
+        )
+
+
+def test_safety_gate_block_from_fallback_is_never_swallowed():
+    def primary(*args, **kwargs):
+        raise OSError("cTrader unavailable")
+
+    def fallback(*args, **kwargs):
+        raise SafetyGateBlocked("dry run")
+
+    with pytest.raises(SafetyGateBlocked):
+        fetch_preferred_gold_candles(
+            "5min", 70, environ=_env(),
+            ctrader_fetcher=primary, fallback_fetcher=fallback,
+        )

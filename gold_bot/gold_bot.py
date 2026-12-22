@@ -498,6 +498,8 @@ def main_menu(chat_id: int = 0):
 
 async def send_signal_with_sticker(bot, chat_id: int, sig: str, report: str):
     """Send optional visual media and always send the complete text report."""
+    if str(sig).upper() in {"CALL", "PUT"}:
+        raise ValueError("Directional signals must use the durable Telegram outbox")
     if _admin_commands_only():
         logging.warning("Blocked signal delivery while ADMIN_COMMANDS_ONLY is enabled.")
         return
@@ -641,6 +643,20 @@ async def save_custom_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
             os.chmod(save_path, 0o600)
         await msg.reply_text(f"✅ تم حفظ صورة **{tag}** بنجاح في Zaqora!", parse_mode="Markdown")
 
+async def _persist_scanner_signal_and_mark(app, signal, report, alert_text, deliveries, now):
+    """Persist the radar signal and its delivery intents before suppressing retries."""
+    await persist_signal_deliveries_and_dispatch(
+        record_signal, str(DB_PATH), app.bot,
+        deliveries=deliveries,
+        record_args=(
+            "Zaqora Gold", "XAU/USD", "5m",
+            signal, report, int(time.time()),
+        ),
+    )
+    LAST_ALERT_SIG["sig"] = signal
+    LAST_ALERT_SIG["ts"] = now
+
+
 async def auto_scanner_loop(app):
     if _admin_commands_only():
         logging.info("ADMIN_COMMANDS_ONLY enabled; Gold scanner is blocked.")
@@ -676,8 +692,6 @@ async def auto_scanner_loop(app):
 
             now = time.monotonic()
             if sig_5m != LAST_ALERT_SIG["sig"] or (now - LAST_ALERT_SIG["ts"]) > 1500:
-                LAST_ALERT_SIG["sig"] = sig_5m
-                LAST_ALERT_SIG["ts"] = now
                 alert_text = "**🚨 رادار القناص (توافق 5m + 15m)**\n\n" + rep_5m
                 sig_5m, rep_5m = _apply_gold_risk(sig_5m, rep_5m)
                 if sig_5m not in ("CALL", "PUT"):
@@ -693,16 +707,11 @@ async def auto_scanner_loop(app):
                     logging.info("Gold signal detected; broadcast is disabled by configuration.")
 
                 try:
-                    await persist_signal_deliveries_and_dispatch(
-                        record_signal, str(DB_PATH), app.bot,
-                        deliveries=deliveries,
-                        record_args=(
-                            "Zaqora Gold", "XAU/USD", "5m",
-                            sig_5m, rep_5m, int(time.time()),
-                        ),
+                    await _persist_scanner_signal_and_mark(
+                        app, sig_5m, rep_5m, alert_text, deliveries, now
                     )
                 except SignalPersistenceError:
-                    logging.error("Gold radar persistence was not confirmed; broadcast blocked.")
+                    logging.error("Gold radar persistence was not confirmed; signal remains retryable.")
         except Exception as e:
             logging.error("Radar loop error (%s)", type(e).__name__)
 
