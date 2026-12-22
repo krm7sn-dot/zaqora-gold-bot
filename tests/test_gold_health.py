@@ -180,3 +180,27 @@ def test_gold_health_command_rejects_non_admin_before_health_check(monkeypatch):
 
     assert len(sent) == 1
     assert sent[0] == "\u26d4 \u0647\u0630\u0627 \u0627\u0644\u0623\u0645\u0631 \u0645\u062a\u0627\u062d \u0644\u0644\u0645\u0633\u0624\u0648\u0644 \u0627\u0644\u0645\u0639\u062a\u0645\u062f \u0641\u0642\u0637."
+
+
+
+def test_gold_health_reports_signals_only_decision_and_execution_status(tmp_path):
+    db = tmp_path / "signals_only.sqlite3"
+    _create_outbox_database(db)
+    snapshot = build_health_snapshot(
+        db,
+        mode="live",
+        worker_status="running",
+        risk_status="valid",
+        signals_only=True,
+        signal_decision="PUT",
+        commission_status="INCOMPLETE",
+        now=1000,
+    )
+    report = format_health_report("Zaqora Gold", snapshot)
+
+    assert snapshot["signal_decision"] == "PUT"
+    assert snapshot["execution_eligibility"] == "NOT_APPLICABLE"
+    assert snapshot["commission_status"] == "INCOMPLETE"
+    assert "Mode: SIGNALS ONLY" in report
+    assert "Execution eligibility: NOT_APPLICABLE" in report
+    assert "Signal performance costs: spread included / commission excluded" in report
