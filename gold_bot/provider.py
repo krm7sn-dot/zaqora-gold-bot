@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 from typing import Any
 from collections.abc import Mapping
 
+from gold_bot.config import current_engine_environment
 from gold_bot.safety import SafetyGate
 
 
@@ -293,7 +294,10 @@ DEFAULT_PROVIDER_COORDINATOR = ProviderCoordinator()
 def request_json(provider: str, request: urllib.request.Request, *, timeout: float) -> dict[str, Any]:
     """Execute a guarded JSON request through the shared process coordinator."""
     if provider == "gemini":
-        SafetyGate.require_ai_provider()
+        environment = _PROVIDER_ENVIRONMENT.get()
+        if environment is None:
+            environment = current_engine_environment("gold")
+        SafetyGate.require_ai_provider(environ=environment)
     elif provider == "twelve_data":
         if not _diagnostic_get_allowed(provider, request):
             environment = _PROVIDER_ENVIRONMENT.get()

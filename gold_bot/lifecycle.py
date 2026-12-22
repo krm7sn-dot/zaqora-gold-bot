@@ -14,12 +14,14 @@ async def cancel_and_wait(
     cancel: Iterable[asyncio.Task] | None = None,
     cancellation_timeout: float = 1.0,
 ) -> None:
-    """Wait for tasks, then drain cancellation of explicitly selected tasks.
+    """Cancel explicitly selected tasks, then wait for a bounded period.
 
-    The initial wait is bounded by `timeout`. Tasks listed in `cancel` (all
-    selected tasks by default) receive cancellation and get a second, bounded
-    opportunity to run their cleanup handlers. Other pending tasks are reported
-    but deliberately left running.
+    Tasks listed in `cancel` (all selected tasks by default) receive
+    cancel() first. The function then waits up to `timeout` for selected
+    tasks and gives cancellation-pending tasks a further bounded
+    `cancellation_timeout` to finish cleanup. Tasks not listed in `cancel`
+    are not cancelled; if still pending after the wait, they may remain
+    running and are reported.
     """
     if timeout < 0 or cancellation_timeout < 0:
         raise ValueError("Shutdown timeouts must be non-negative.")

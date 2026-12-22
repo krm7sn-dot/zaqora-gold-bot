@@ -300,3 +300,23 @@ def test_outbox_database_file_is_private_on_posix(tmp_path):
     db = tmp_path / "private-outbox.sqlite3"
     init_outbox(db)
     assert stat.S_IMODE(db.stat().st_mode) == 0o600
+
+
+def test_remote_acceptance_before_ack_is_reclaimable_at_least_once(tmp_path):
+    db = tmp_path / "outbox.sqlite3"
+    enqueue(db, "gold:crash-window:1", {"text": "CALL XAU/USD"}, now=100)
+
+    first = claim_pending(db, now=100, lease_seconds=5)
+    assert len(first) == 1
+
+    # The remote endpoint accepted the payload, but the process crashed before
+    # mark_delivered() persisted the acknowledgement. No ack is issued here.
+    remote_accepted = True
+    assert remote_accepted
+
+    recovered = claim_pending(db, now=105, lease_seconds=5)
+
+    assert len(recovered) == 1
+    assert recovered[0]["id"] == first[0]["id"]
+    assert recovered[0]["attempt"] == 2
+    assert recovered[0]["lease_owner"] != first[0]["lease_owner"]

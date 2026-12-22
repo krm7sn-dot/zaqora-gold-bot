@@ -11,12 +11,43 @@ from gold_bot.ctrader_provider import (
     CTraderConfigurationError, CTraderTransportError, fetch_ctrader_trendbars,
 )
 from gold_bot.market_data import normalize_candles, CandleNormalizationError
-from gold_bot.provider import provider_environment_scope, request_json
+from gold_bot.provider import (
+    CircuitOpenError, ProviderResponseTooLargeError,
+    provider_environment_scope, request_json,
+)
+from gold_bot.safety import SafetyGateBlocked
 from gold_bot.risk_engine import check_candle_freshness
+import json
+import urllib.error
 
 
 class CandleProviderRejected(ValueError):
     """Provider candles failed normalization, quality, or freshness checks."""
+
+
+def _is_expected_provider_failure(error: Exception, *, fallback: bool = False) -> bool:
+    """Limit provider switching to known transport, config, and candle failures."""
+    if isinstance(error, SafetyGateBlocked):
+        return False
+    expected = (
+        CTraderConfigurationError,
+        CTraderTransportError,
+        CandleProviderRejected,
+        CircuitOpenError,
+        ProviderResponseTooLargeError,
+        urllib.error.URLError,
+        OSError,
+        TimeoutError,
+    )
+    if isinstance(error, expected):
+        return True
+    if fallback and isinstance(error, json.JSONDecodeError):
+        return True
+    return (
+        fallback
+        and isinstance(error, ValueError)
+        and str(error).startswith("Twelve Data")
+    )
 
 
 def _safe_reason(error: Exception) -> str:
@@ -120,7 +151,11 @@ def fetch_preferred_gold_candles(
             item["data_provider"] = provider
         logging.debug("Gold market data accepted from cTrader Primary (%s).", timeframe)
         return candles
+    except SafetyGateBlocked:
+        raise
     except Exception as primary_error:
+        if not _is_expected_provider_failure(primary_error):
+            raise
         # Never log URLs, payloads, exception strings from transport layers,
         # or credentials. The error class plus fixed stage is sufficient.
         logging.warning(
@@ -140,7 +175,11 @@ def fetch_preferred_gold_candles(
             timeframe,
         )
         return candles
+    except SafetyGateBlocked:
+        raise
     except Exception as fallback_error:
+        if not _is_expected_provider_failure(fallback_error, fallback=True):
+            raise
         logging.error(
             "Gold candle providers unavailable: cTrader Primary and Twelve Data Fallback failed (%s).",
             _safe_reason(fallback_error),

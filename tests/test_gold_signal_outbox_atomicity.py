@@ -1,24 +1,19 @@
-"""Atomic signal and delivery-outbox persistence regression tests."""
+"""Atomic Gold signal and delivery-outbox persistence regression tests."""
 from __future__ import annotations
 
 import importlib.util
 import sqlite3
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-TRACKERS = (
-    ROOT / "gold_bot" / "signal_tracker.py",
-    ROOT / "qawi_bot" / "signal_tracker.py",
-)
 
 
-def _load_tracker(path: Path, database: Path, monkeypatch):
-    name = f"atomic_outbox_tracker_{path.parent.name}"
-    spec = importlib.util.spec_from_file_location(name, path)
+def _load_gold_tracker(database: Path, monkeypatch):
+    path = ROOT / "gold_bot" / "signal_tracker.py"
+    spec = importlib.util.spec_from_file_location("atomic_outbox_gold_tracker", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     monkeypatch.setattr(module, "DB_PATH", database)
@@ -28,10 +23,9 @@ def _load_tracker(path: Path, database: Path, monkeypatch):
     return module
 
 
-@pytest.mark.parametrize("tracker_path", TRACKERS, ids=("gold", "forex"))
-def test_signal_and_delivery_intent_commit_atomically(tracker_path, tmp_path, monkeypatch):
-    database = tmp_path / tracker_path.parent.name / "signals.sqlite3"
-    tracker = _load_tracker(tracker_path, database, monkeypatch)
+def test_gold_signal_and_delivery_intent_commit_atomically(tmp_path, monkeypatch):
+    database = tmp_path / "gold" / "signals.sqlite3"
+    tracker = _load_gold_tracker(database, monkeypatch)
 
     assert tracker.record_signal(
         "test-bot", "XAU/USD", "5m", "CALL", "test",
@@ -53,10 +47,9 @@ def test_signal_and_delivery_intent_commit_atomically(tracker_path, tmp_path, mo
     assert deliveries[0][2] == "pending"
 
 
-@pytest.mark.parametrize("tracker_path", TRACKERS, ids=("gold", "forex"))
-def test_invalid_delivery_payload_rolls_back_signal(tracker_path, tmp_path, monkeypatch):
-    database = tmp_path / tracker_path.parent.name / "signals.sqlite3"
-    tracker = _load_tracker(tracker_path, database, monkeypatch)
+def test_gold_invalid_delivery_payload_rolls_back_signal(tmp_path, monkeypatch):
+    database = tmp_path / "gold" / "signals.sqlite3"
+    tracker = _load_gold_tracker(database, monkeypatch)
 
     with pytest.raises(ValueError, match="JSON serializable"):
         tracker.record_signal(

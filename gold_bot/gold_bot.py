@@ -28,6 +28,10 @@ from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ApplicationBuilder, CommandHandler, CallbackQueryHandler, MessageHandler, filters, ContextTypes
 from gold_bot.pro_analyzer import MegaMarketAnalyzer
 from gold_bot.gold_ultra_engine import GoldUltraEngine
+from gold_bot.market_session import (
+    is_rollover_window,
+    is_weekend_market_closure,
+)
 from gold_bot.news_filter import check_gold_news_status, build_full_news_digest, get_zaqora_exclusive_calendar, get_breaking_gold_news
 
 _BG_TASKS = set()
@@ -45,30 +49,45 @@ def bg(fn, *args):
             _lg.error("background task failed (%s)", type(x.exception()).__name__)
     t.add_done_callback(_done)
 
-_ENGINE_ENV = current_engine_environment("gold")
-BOT_TOKEN = engine_env_get("GOLD_BOT_TOKEN", "", _ENGINE_ENV).strip()
-ADMIN_ID = int(engine_env_get("ADMIN_ID", "", _ENGINE_ENV)) if engine_env_get("ADMIN_ID", "", _ENGINE_ENV).strip().isdigit() else None
+def _gold_setting(key: str, default: str = "") -> str:
+    """Read the active Gold runtime scope; never retain environment snapshots."""
+    return engine_env_get(key, default, current_engine_environment("gold"))
+
+
+def _gold_flag(key: str, default: str = "0") -> bool:
+    return _gold_setting(key, default).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _admin_commands_only() -> bool:
+    return parse_bool(_gold_setting("ADMIN_COMMANDS_ONLY", "0"), name="ADMIN_COMMANDS_ONLY", default=False)
+
+
+def _telegram_polling_only() -> bool:
+    return _gold_flag("TELEGRAM_POLLING_ONLY")
+
+
+def _auto_scanner_enabled() -> bool:
+    return _gold_flag("GOLD_AUTO_SCANNER_ENABLED") and not _admin_commands_only()
+
+
+def _broadcast_enabled() -> bool:
+    return _gold_flag("GOLD_BROADCAST_ENABLED") and not _admin_commands_only()
+
+
+def _admin_id() -> int | None:
+    value = _gold_setting("ADMIN_ID", "").strip()
+    return int(value) if value.isdigit() else None
+
 
 def is_admin(update: Update) -> bool:
-    return bool(ADMIN_ID and update.effective_user and update.effective_user.id == ADMIN_ID)
-TD_KEY = engine_env_get("TD_API_KEY", "", _ENGINE_ENV)
-AUTO_SCANNER_ENABLED = engine_env_get("GOLD_AUTO_SCANNER_ENABLED", "0", _ENGINE_ENV).strip().lower() in {"1", "true", "yes", "on"}
-BROADCAST_ENABLED = engine_env_get("GOLD_BROADCAST_ENABLED", "0", _ENGINE_ENV).strip().lower() in {"1", "true", "yes", "on"}
-TELEGRAM_POLLING_ONLY = engine_env_get("TELEGRAM_POLLING_ONLY", "0", _ENGINE_ENV).strip().lower() in {"1", "true", "yes", "on"}
-ADMIN_COMMANDS_ONLY = parse_bool(
-    engine_env_get("ADMIN_COMMANDS_ONLY", "0", _ENGINE_ENV),
-    name="ADMIN_COMMANDS_ONLY",
-    default=False,
-)
-if ADMIN_COMMANDS_ONLY:
-    AUTO_SCANNER_ENABLED = False
-    BROADCAST_ENABLED = False
+    admin_id = _admin_id()
+    return bool(admin_id and update.effective_user and update.effective_user.id == admin_id)
+
 
 PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
-RUNTIME_DIR = os.path.abspath(
-    engine_env_get("GOLD_RUNTIME_DATA_DIR", "", _ENGINE_ENV).strip() or PROJECT_DIR
-)
+RUNTIME_DIR = os.path.abspath(_gold_setting("GOLD_RUNTIME_DATA_DIR", "").strip() or PROJECT_DIR)
 STICKERS_PATH = os.path.join(RUNTIME_DIR, "stickers.json")
+SUBS_PATH = os.path.join(RUNTIME_DIR, "subscribers.json")
 
 
 def _ensure_runtime_directory() -> None:
@@ -121,7 +140,6 @@ def _apply_gold_risk(direction: str, report: str) -> tuple[str, str]:
     if "Zaqora Gold — ملخص المخاطر اليومي" not in report:
         report += format_daily_risk_report(risk, "Zaqora Gold")
     return direction, report
-SUBS_PATH = os.path.join(RUNTIME_DIR, "subscribers.json")
 def load_subs() -> set:
     try:
         if not os.path.exists(SUBS_PATH):
@@ -163,8 +181,8 @@ def fetch_gold_candles(
     return fetch_preferred_gold_candles(
         interval,
         outputsize,
-        environ=_ENGINE_ENV,
-        admin_commands_only=ADMIN_COMMANDS_ONLY,
+        environ=current_engine_environment("gold"),
+        admin_commands_only=_admin_commands_only(),
         minimum_candles=minimum_candles,
     )
 
@@ -208,10 +226,29 @@ def check_gold_psych_level(price: float) -> str:
         return f"📍 قرب مستوى نفسي فرعي ({nearest:.2f})"
     return "✅ بعيد عن المستويات النفسية (مساحة حركة مفتوحة)"
 
+def _gold_scalp_session_block_reason(now=None):
+    """Return a block reason for scalp mode during existing UTC closures."""
+    current = now or datetime.datetime.now(datetime.timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=datetime.timezone.utc)
+    current = current.astimezone(datetime.timezone.utc)
+
+    if is_rollover_window(current):
+        return "⛔ تم إيقاف سكالبينغ الذهب خلال فترة Rollover."
+    if is_weekend_market_closure(current):
+        return "⛔ تم إيقاف سكالبينغ الذهب خلال إغلاق السوق الأسبوعي."
+    return None
+
+
 def analyze_gold(mode: str, context_out=None) -> tuple[str, str]:
-    if ADMIN_COMMANDS_ONLY:
+    if _admin_commands_only():
         return "WAIT", "وضع الإدارة فقط مفعّل؛ تحليل السوق والإشارات محظوران."
     mode = mode if mode == "1M" else mode.lower()
+    if mode == "scalp":
+        session_block = _gold_scalp_session_block_reason()
+        if session_block:
+            return "WAIT", session_block
+
     now = time.monotonic()
     ttl = 45 if mode == "multi" else TF_CONFIG.get(mode, ("5min", "5m", "4h", 30))[3]
     if mode in _CACHE and (now - _CACHE[mode][0]) < ttl:
@@ -347,7 +384,7 @@ def analyze_gold(mode: str, context_out=None) -> tuple[str, str]:
 
 def _run_gold_market_ai(mode, signal, report, context):
     """Read-only shadow analysis using fresh local caches only."""
-    if ADMIN_COMMANDS_ONLY:
+    if _admin_commands_only():
         return None
     if signal not in ("CALL", "PUT") or not isinstance(context, dict):
         return None
@@ -455,9 +492,9 @@ def _append_gold_ai_report(report, analysis):
 
 def main_menu(chat_id: int = 0):
     radar_on = chat_id in SUBSCRIBERS
-    if not AUTO_SCANNER_ENABLED:
+    if not _auto_scanner_enabled():
         radar_label = "🔒 الرادار التلقائي: معطل من الإعدادات"
-    elif not BROADCAST_ENABLED:
+    elif not _broadcast_enabled():
         radar_label = "🛡️ الرادار يعمل بصمت؛ البث معطل"
     else:
         radar_label = "🔔 الرادار التلقائي: شغّال ✅" if radar_on else "🔕 الرادار التلقائي: متوقف (اضغط للتفعيل)"
@@ -484,7 +521,9 @@ def main_menu(chat_id: int = 0):
 
 async def send_signal_with_sticker(bot, chat_id: int, sig: str, report: str):
     """Send optional visual media and always send the complete text report."""
-    if ADMIN_COMMANDS_ONLY:
+    if str(sig).upper() in {"CALL", "PUT"}:
+        raise ValueError("Directional signals must use the durable Telegram outbox")
+    if _admin_commands_only():
         logging.warning("Blocked signal delivery while ADMIN_COMMANDS_ONLY is enabled.")
         return
     SafetyGate.require_telegram_send()
@@ -522,9 +561,9 @@ PENDING_MEDIA = {}
 async def save_custom_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_admin(update):
         return
-    if ADMIN_COMMANDS_ONLY:
+    if _admin_commands_only():
         return
-    if TELEGRAM_POLLING_ONLY and (not update.message or not update.message.text):
+    if _telegram_polling_only() and (not update.message or not update.message.text):
         return
     if update.message and update.message.sticker:
         sid = update.message.sticker.file_id
@@ -536,7 +575,7 @@ async def save_custom_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.message and update.message.text:
         cid = update.effective_chat.id
         t = update.message.text.strip()
-        if TELEGRAM_POLLING_ONLY:
+        if _telegram_polling_only():
             tf_buttons = {"1m", "5m", "15m", "30m", "1H", "4H", "1D", "1W", "1M"}
             if t in tf_buttons:
                 await update.message.reply_text(
@@ -554,7 +593,7 @@ async def save_custom_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 await context.bot.send_message(chat_id=cid, text="⚠️ تعذر جلب الأخبار حالياً. حاول بعد قليل.", reply_markup=gold_reply_keyboard())
             return
         if t == "🔔 رادار Killzones":
-            if not AUTO_SCANNER_ENABLED:
+            if not _auto_scanner_enabled():
                 await update.message.reply_text(
                     "🔒 الرادار التلقائي معطل افتراضياً. فعّل GOLD_AUTO_SCANNER_ENABLED=1 محلياً بعد إكمال الاختبارات.",
                     reply_markup=gold_reply_keyboard(),
@@ -627,11 +666,25 @@ async def save_custom_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
             os.chmod(save_path, 0o600)
         await msg.reply_text(f"✅ تم حفظ صورة **{tag}** بنجاح في Zaqora!", parse_mode="Markdown")
 
+async def _persist_scanner_signal_and_mark(app, signal, report, alert_text, deliveries, now):
+    """Persist the radar signal and its delivery intents before suppressing retries."""
+    await persist_signal_deliveries_and_dispatch(
+        record_signal, str(DB_PATH), app.bot,
+        deliveries=deliveries,
+        record_args=(
+            "Zaqora Gold", "XAU/USD", "5m",
+            signal, report, int(time.time()),
+        ),
+    )
+    LAST_ALERT_SIG["sig"] = signal
+    LAST_ALERT_SIG["ts"] = now
+
+
 async def auto_scanner_loop(app):
-    if ADMIN_COMMANDS_ONLY:
+    if _admin_commands_only():
         logging.info("ADMIN_COMMANDS_ONLY enabled; Gold scanner is blocked.")
         return
-    if not AUTO_SCANNER_ENABLED:
+    if not _auto_scanner_enabled():
         logging.info("Gold auto scanner is disabled by configuration.")
         return
     while True:
@@ -662,14 +715,12 @@ async def auto_scanner_loop(app):
 
             now = time.monotonic()
             if sig_5m != LAST_ALERT_SIG["sig"] or (now - LAST_ALERT_SIG["ts"]) > 1500:
-                LAST_ALERT_SIG["sig"] = sig_5m
-                LAST_ALERT_SIG["ts"] = now
                 alert_text = "**🚨 رادار القناص (توافق 5m + 15m)**\n\n" + rep_5m
                 sig_5m, rep_5m = _apply_gold_risk(sig_5m, rep_5m)
                 if sig_5m not in ("CALL", "PUT"):
                     continue
                 deliveries = []
-                if BROADCAST_ENABLED:
+                if _broadcast_enabled():
                     for subscriber_id in sorted(SUBSCRIBERS):
                         deliveries.append((
                             f"chat:{subscriber_id}",
@@ -679,22 +730,17 @@ async def auto_scanner_loop(app):
                     logging.info("Gold signal detected; broadcast is disabled by configuration.")
 
                 try:
-                    await persist_signal_deliveries_and_dispatch(
-                        record_signal, str(DB_PATH), app.bot,
-                        deliveries=deliveries,
-                        record_args=(
-                            "Zaqora Gold", "XAU/USD", "5m",
-                            sig_5m, rep_5m, int(time.time()),
-                        ),
+                    await _persist_scanner_signal_and_mark(
+                        app, sig_5m, rep_5m, alert_text, deliveries, now
                     )
                 except SignalPersistenceError:
-                    logging.error("Gold radar persistence was not confirmed; broadcast blocked.")
+                    logging.error("Gold radar persistence was not confirmed; signal remains retryable.")
         except Exception as e:
             logging.error("Radar loop error (%s)", type(e).__name__)
 
 
 def _configure_standalone_safety() -> None:
-    SafetyGate.configure_environment(_ENGINE_ENV)
+    SafetyGate.configure_environment(current_engine_environment("gold"))
 
 
 def _unified_dry_run_enabled() -> bool:
@@ -703,7 +749,7 @@ def _unified_dry_run_enabled() -> bool:
 
 async def post_init(app):
     global _AUTO_SCANNER_TASK, _OUTBOX_TASK
-    if ADMIN_COMMANDS_ONLY:
+    if _admin_commands_only():
         logging.info("ADMIN_COMMANDS_ONLY enabled; Gold tracker, outbox, scanner, broadcast, and AI remain disabled.")
         return
     if _unified_dry_run_enabled():
@@ -718,7 +764,7 @@ async def post_init(app):
             run_outbox_worker(str(DB_PATH), app.bot),
             name="gold-telegram-outbox",
         )
-    if not AUTO_SCANNER_ENABLED:
+    if not _auto_scanner_enabled():
         logging.info("Gold auto scanner is disabled; no background scanner task was started.")
         return
     if _AUTO_SCANNER_TASK is not None and not _AUTO_SCANNER_TASK.done():
@@ -729,7 +775,7 @@ async def post_init(app):
 
 async def post_shutdown(app):
     global _AUTO_SCANNER_TASK, _OUTBOX_TASK
-    if ADMIN_COMMANDS_ONLY:
+    if _admin_commands_only():
         _AUTO_SCANNER_TASK = None
         _OUTBOX_TASK = None
         return
@@ -764,7 +810,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     message = update.message
     if not message:
         return
-    if ADMIN_COMMANDS_ONLY:
+    if _admin_commands_only():
         await message.reply_text(
             "🛡️ Zaqora Gold — وضع الإدارة فقط\n"
             "الأوامر المتاحة: /start و /health و /stats\n"
@@ -777,12 +823,12 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_admin(update):
         return
     query = update.callback_query
-    if ADMIN_COMMANDS_ONLY:
+    if _admin_commands_only():
         if query:
             await query.answer("🛡️ وضع الإدارة فقط: أزرار التحليل والإشارات محظورة.")
         return
     cid = query.message.chat_id
-    if TELEGRAM_POLLING_ONLY:
+    if _telegram_polling_only():
         await query.answer("🧪 وضع الاختبار فقط؛ التحليل والإشارات متوقفان.")
         await query.message.reply_text(
             "🧪 تم استلام ضغط الزر. لا توجد اتصالات سوق أو تحليلات أو إشارات في وضع الاختبار.",
@@ -802,7 +848,7 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     if query.data == "toggle_radar":
-        if not AUTO_SCANNER_ENABLED:
+        if not _auto_scanner_enabled():
             await query.answer("🔒 الرادار التلقائي معطل من الإعدادات.")
             await query.message.edit_reply_markup(reply_markup=gold_reply_keyboard())
             return
@@ -855,9 +901,9 @@ async def health_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
     message = update.message
     if not message:
         return
-    if ADMIN_COMMANDS_ONLY:
+    if _admin_commands_only():
         pass
-    elif TELEGRAM_POLLING_ONLY:
+    elif _telegram_polling_only():
         await update.message.reply_text(
             "🟢 Zaqora Gold — Telegram polling-only\n"
             "• Telegram: يعمل\n• السوق وواجهات البيانات: غير مستخدمة\n"
@@ -953,7 +999,7 @@ def register_handlers(app) -> None:
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("stats", stats_cmd))
     app.add_handler(CommandHandler("health", health_cmd))
-    if ADMIN_COMMANDS_ONLY:
+    if _admin_commands_only():
         app.add_handler(MessageHandler(filters.COMMAND, admin_only_reject_command))
         return
     app.add_handler(CallbackQueryHandler(on_button))
@@ -965,26 +1011,26 @@ def register_handlers(app) -> None:
 
 def main() -> None:
     _configure_standalone_safety()
-    if ADMIN_COMMANDS_ONLY:
+    if _admin_commands_only():
         if not _unified_dry_run_enabled():
             raise SystemExit("ADMIN_COMMANDS_ONLY requires UNIFIED_DRY_RUN=1.")
-    elif TELEGRAM_POLLING_ONLY and not _unified_dry_run_enabled():
+    elif _telegram_polling_only() and not _unified_dry_run_enabled():
         raise SystemExit("TELEGRAM_POLLING_ONLY requires UNIFIED_DRY_RUN=1.")
-    elif _unified_dry_run_enabled() and not TELEGRAM_POLLING_ONLY:
+    elif _unified_dry_run_enabled() and not _telegram_polling_only():
         print("UNIFIED_DRY_RUN enabled: Gold polling and workers were not started.")
         return
-    if not BOT_TOKEN:
+    if not _gold_setting("GOLD_BOT_TOKEN").strip():
         raise SystemExit("GOLD_BOT_TOKEN is missing. Set the dedicated token in gold_bot/.env.")
-    if not ADMIN_ID:
+    if not _admin_id():
         raise SystemExit("ADMIN_ID is required; set your Telegram numeric user ID in .env.")
-    if not TD_KEY and not (ADMIN_COMMANDS_ONLY or TELEGRAM_POLLING_ONLY):
+    if not _gold_setting("TD_API_KEY").strip() and not (_admin_commands_only() or _telegram_polling_only()):
         raise SystemExit("TD_API_KEY is missing. Copy .env.example to .env and set it.")
-    app = ApplicationBuilder().token(BOT_TOKEN).connect_timeout(30).read_timeout(30).write_timeout(30).post_init(post_init).post_shutdown(post_shutdown).build()
+    app = ApplicationBuilder().token(_gold_setting("GOLD_BOT_TOKEN").strip()).connect_timeout(30).read_timeout(30).write_timeout(30).post_init(post_init).post_shutdown(post_shutdown).build()
     register_handlers(app)
-    print("Zaqora Gold is running in restricted admin-only mode..." if ADMIN_COMMANDS_ONLY else "Zaqora Gold (All 9 Timeframes) is running...")
-    if ADMIN_COMMANDS_ONLY:
+    print("Zaqora Gold is running in restricted admin-only mode..." if _admin_commands_only() else "Zaqora Gold (All 9 Timeframes) is running...")
+    if _admin_commands_only():
         SafetyGate.require_admin_polling(admin_commands_only=True)
-    elif not TELEGRAM_POLLING_ONLY:
+    elif not _telegram_polling_only():
         SafetyGate.require_polling()
     else:
         logging.warning(

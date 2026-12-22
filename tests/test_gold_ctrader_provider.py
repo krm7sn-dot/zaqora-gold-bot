@@ -328,19 +328,19 @@ def test_unified_dry_run_blocks_both_primary_and_fallback_without_network(monkey
         lambda *args, **kwargs: (calls.append(True) or None),
     )
 
-    candles = fetch_preferred_gold_candles(
-        "5min", 70,
-        environ=_env(UNIFIED_DRY_RUN="1"),
-    )
+    with pytest.raises(SafetyGateBlocked):
+        fetch_preferred_gold_candles(
+            "5min", 70,
+            environ=_env(UNIFIED_DRY_RUN="1"),
+        )
 
-    assert candles == []
     assert calls == []
 
 
 def test_analysis_returns_wait_when_both_market_data_sources_fail(monkeypatch):
     from gold_bot import gold_bot
 
-    monkeypatch.setattr(gold_bot, "ADMIN_COMMANDS_ONLY", False)
+    monkeypatch.setattr(gold_bot, "_admin_commands_only", lambda: False)
     monkeypatch.setattr(gold_bot, "fetch_gold_candles", lambda *args, **kwargs: [])
     gold_bot._CACHE.clear()
 
@@ -358,13 +358,13 @@ def test_gold_environment_snapshot_blocks_fallback_even_if_process_env_allows_it
         lambda *args, **kwargs: (calls.append(True) or None),
     )
 
-    candles = fetch_preferred_gold_candles(
-        "5min", 70,
-        environ=_env(UNIFIED_DRY_RUN="1"),
-        ctrader_fetcher=lambda *args, **kwargs: (_ for _ in ()).throw(OSError("primary unavailable")),
-    )
+    with pytest.raises(SafetyGateBlocked):
+        fetch_preferred_gold_candles(
+            "5min", 70,
+            environ=_env(UNIFIED_DRY_RUN="1"),
+            ctrader_fetcher=lambda *args, **kwargs: (_ for _ in ()).throw(OSError("primary unavailable")),
+        )
 
-    assert candles == []
     assert calls == []
 
 
@@ -395,4 +395,64 @@ def test_diagnostics_scope_allows_only_readonly_demo_ctrader_under_dry_run():
         fetch_ctrader_trendbars(
             "5min", 20, environ=env,
             coordinator=Coordinator(), worker=worker,
+        )
+
+def test_unexpected_primary_programming_error_is_not_converted_to_fallback():
+    calls = []
+
+    def primary(*args, **kwargs):
+        raise RuntimeError("bug in primary adapter")
+
+    def fallback(*args, **kwargs):
+        calls.append("fallback")
+        return _fresh_candles(volume_source="twelve_data")
+
+    with pytest.raises(RuntimeError, match="bug in primary adapter"):
+        fetch_preferred_gold_candles(
+            "5min", 70, environ=_env(),
+            ctrader_fetcher=primary, fallback_fetcher=fallback,
+        )
+    assert calls == []
+
+
+def test_safety_gate_block_from_primary_is_never_swallowed():
+    calls = []
+
+    def primary(*args, **kwargs):
+        raise SafetyGateBlocked("dry run")
+
+    with pytest.raises(SafetyGateBlocked):
+        fetch_preferred_gold_candles(
+            "5min", 70, environ=_env(),
+            ctrader_fetcher=primary,
+            fallback_fetcher=lambda *args, **kwargs: calls.append("fallback"),
+        )
+    assert calls == []
+
+
+def test_unexpected_fallback_programming_error_is_not_converted_to_empty_data():
+    def primary(*args, **kwargs):
+        raise OSError("cTrader unavailable")
+
+    def fallback(*args, **kwargs):
+        raise RuntimeError("bug in Twelve Data adapter")
+
+    with pytest.raises(RuntimeError, match="bug in Twelve Data adapter"):
+        fetch_preferred_gold_candles(
+            "5min", 70, environ=_env(),
+            ctrader_fetcher=primary, fallback_fetcher=fallback,
+        )
+
+
+def test_safety_gate_block_from_fallback_is_never_swallowed():
+    def primary(*args, **kwargs):
+        raise OSError("cTrader unavailable")
+
+    def fallback(*args, **kwargs):
+        raise SafetyGateBlocked("dry run")
+
+    with pytest.raises(SafetyGateBlocked):
+        fetch_preferred_gold_candles(
+            "5min", 70, environ=_env(),
+            ctrader_fetcher=primary, fallback_fetcher=fallback,
         )

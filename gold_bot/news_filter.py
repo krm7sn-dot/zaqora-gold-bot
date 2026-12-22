@@ -1,9 +1,9 @@
+import logging
 import urllib.parse
 import os, re, json, time, datetime, urllib.parse, urllib.request
 from gold_bot.provider import request_bytes, request_json, request_json_data
 from gold_bot.config import current_engine_environment, engine_env_get
 
-_ENGINE_ENV = current_engine_environment("gold")
 from pathlib import Path
 
 _BASE_DIR = Path(__file__).resolve().parent
@@ -97,8 +97,8 @@ def _format_remaining(mins: float) -> str:
 
 def _get_td_key() -> str:
     return (
-        engine_env_get("TD_API_KEY", "", _ENGINE_ENV)
-        or engine_env_get("TWELVE_DATA_API_KEY", "", _ENGINE_ENV)
+        engine_env_get("TD_API_KEY", "", current_engine_environment("gold"))
+        or engine_env_get("TWELVE_DATA_API_KEY", "", current_engine_environment("gold"))
     )
 
 def get_gold_price_comparison() -> str:
