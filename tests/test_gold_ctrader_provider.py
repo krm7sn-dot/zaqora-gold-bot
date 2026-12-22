@@ -328,12 +328,12 @@ def test_unified_dry_run_blocks_both_primary_and_fallback_without_network(monkey
         lambda *args, **kwargs: (calls.append(True) or None),
     )
 
-    candles = fetch_preferred_gold_candles(
-        "5min", 70,
-        environ=_env(UNIFIED_DRY_RUN="1"),
-    )
+    with pytest.raises(SafetyGateBlocked):
+        fetch_preferred_gold_candles(
+            "5min", 70,
+            environ=_env(UNIFIED_DRY_RUN="1"),
+        )
 
-    assert candles == []
     assert calls == []
 
 
@@ -358,13 +358,13 @@ def test_gold_environment_snapshot_blocks_fallback_even_if_process_env_allows_it
         lambda *args, **kwargs: (calls.append(True) or None),
     )
 
-    candles = fetch_preferred_gold_candles(
-        "5min", 70,
-        environ=_env(UNIFIED_DRY_RUN="1"),
-        ctrader_fetcher=lambda *args, **kwargs: (_ for _ in ()).throw(OSError("primary unavailable")),
-    )
+    with pytest.raises(SafetyGateBlocked):
+        fetch_preferred_gold_candles(
+            "5min", 70,
+            environ=_env(UNIFIED_DRY_RUN="1"),
+            ctrader_fetcher=lambda *args, **kwargs: (_ for _ in ()).throw(OSError("primary unavailable")),
+        )
 
-    assert candles == []
     assert calls == []
 
 

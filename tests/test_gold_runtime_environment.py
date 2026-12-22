@@ -87,7 +87,7 @@ def test_gold_bot_safety_configuration_uses_active_scope(monkeypatch):
     monkeypatch.setattr(
         gold_bot.SafetyGate,
         "configure_environment",
-        lambda _cls, environ: observed.update(environ),
+        lambda environ: observed.update(environ),
     )
 
     with engine_environment_scope({
