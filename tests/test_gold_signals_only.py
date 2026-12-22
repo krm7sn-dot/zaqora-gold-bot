@@ -155,10 +155,13 @@ def test_signals_only_scanner_persists_broadcast_candidate_without_execution(
         gold, "check_gold_news_status",
         lambda *_args, **_kwargs: {"danger": False, "available": True},
     )
-    monkeypatch.setattr(
-        gold, "analyze_gold",
-        lambda timeframe: ("PUT", f"📌 الإشارة: **PUT** ({timeframe})"),
-    )
+    def analyze_for_radar(timeframe, context_out=None):
+        candles = [{"data_provider": "ctrader"}]
+        if context_out is not None:
+            context_out.update({"ltf": candles, "htf": candles})
+        return "PUT", f"📌 الإشارة: **PUT** ({timeframe})"
+
+    monkeypatch.setattr(gold, "analyze_gold", analyze_for_radar)
     monkeypatch.setattr(
         gold, "validate_signal_performance_config",
         lambda *args, **kwargs: (_ for _ in ()).throw(
