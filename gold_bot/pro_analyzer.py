@@ -18,7 +18,7 @@ class MegaMarketAnalyzer:
         if not isinstance(candles, (list, tuple)) or not candles:
             return False
 
-        real_volume_sources = {"real", "provider_real", "exchange_real"}
+        real_volume_sources = {"real", "provider_real", "exchange_real", "tick_real"}
         try:
             for item in candles:
                 if not isinstance(item, dict) or "volume" not in item:
