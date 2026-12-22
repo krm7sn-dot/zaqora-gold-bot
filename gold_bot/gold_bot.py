@@ -81,25 +81,15 @@ def is_admin(update: Update) -> bool:
 
 
 PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
-
-
-def _runtime_dir() -> str:
-    return os.path.abspath(_gold_setting("GOLD_RUNTIME_DATA_DIR", "").strip() or PROJECT_DIR)
-
-
-def _stickers_path() -> str:
-    return os.path.join(_runtime_dir(), "stickers.json")
-
-
-def _subs_path() -> str:
-    return os.path.join(_runtime_dir(), "subscribers.json")
+RUNTIME_DIR = os.path.abspath(_gold_setting("GOLD_RUNTIME_DATA_DIR", "").strip() or PROJECT_DIR)
+STICKERS_PATH = os.path.join(RUNTIME_DIR, "stickers.json")
+SUBS_PATH = os.path.join(RUNTIME_DIR, "subscribers.json")
 
 
 def _ensure_runtime_directory() -> None:
-    runtime_dir = _runtime_dir()
-    os.makedirs(runtime_dir, mode=0o700, exist_ok=True)
-    if os.name == "posix" and os.path.abspath(runtime_dir) != os.path.abspath(PROJECT_DIR):
-        os.chmod(runtime_dir, 0o700)
+    os.makedirs(RUNTIME_DIR, mode=0o700, exist_ok=True)
+    if os.name == "posix" and os.path.abspath(RUNTIME_DIR) != os.path.abspath(PROJECT_DIR):
+        os.chmod(RUNTIME_DIR, 0o700)
 
 
 STICKERS = {}
@@ -109,9 +99,9 @@ def _atomic_write_json(path: str, data) -> None:
     _ensure_runtime_directory()
     atomic_write_json(path, data)
 
-if os.path.exists(_stickers_path()):
+if os.path.exists(STICKERS_PATH):
     try:
-        with open(_stickers_path(), "r", encoding="utf-8") as f:
+        with open(STICKERS_PATH, "r", encoding="utf-8") as f:
             loaded_stickers = json.load(f)
             STICKERS = loaded_stickers if isinstance(loaded_stickers, dict) else {}
     except (OSError, json.JSONDecodeError):
@@ -148,16 +138,16 @@ def _apply_gold_risk(direction: str, report: str) -> tuple[str, str]:
     return direction, report
 def load_subs() -> set:
     try:
-        if not os.path.exists(_subs_path()):
+        if not os.path.exists(SUBS_PATH):
             return set()
-        with open(_subs_path(), encoding="utf-8") as f:
+        with open(SUBS_PATH, encoding="utf-8") as f:
             return {int(item) for item in json.load(f) if str(item).isdigit()}
     except (OSError, ValueError, TypeError, json.JSONDecodeError):
         logging.exception("Could not load subscribers; starting with an empty list")
         return set()
 def save_subs(s: set) -> None:
     try:
-        _atomic_write_json(_subs_path(), sorted(int(x) for x in s))
+        _atomic_write_json(SUBS_PATH, sorted(int(x) for x in s))
     except OSError:
         logging.exception("Could not save subscribers")
 SUBSCRIBERS = load_subs()
@@ -512,7 +502,7 @@ async def send_signal_with_sticker(bot, chat_id: int, sig: str, report: str):
         logging.warning("Blocked signal delivery while ADMIN_COMMANDS_ONLY is enabled.")
         return
     SafetyGate.require_telegram_send()
-    img_path = os.path.join(_runtime_dir(), "images", f"{sig.lower()}.jpg")
+    img_path = os.path.join(RUNTIME_DIR, "images", f"{sig.lower()}.jpg")
     sent_media = False
     if os.path.exists(img_path):
         try:
@@ -553,7 +543,7 @@ async def save_custom_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.message and update.message.sticker:
         sid = update.message.sticker.file_id
         STICKERS["WAIT"] = sid
-        _atomic_write_json(_stickers_path(), STICKERS)
+        _atomic_write_json(STICKERS_PATH, STICKERS)
         await update.message.reply_text("✅ تم حفظ ملصق WAIT الشفاف بنجاح!", reply_markup=gold_reply_keyboard())
         return
 
@@ -636,16 +626,16 @@ async def save_custom_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if msg.sticker:
         STICKERS[tag] = msg.sticker.file_id
-        _atomic_write_json(_stickers_path(), STICKERS)
+        _atomic_write_json(STICKERS_PATH, STICKERS)
         await msg.reply_text(f"✅ تم حفظ ملصق **{tag}** بنجاح في Zaqora!", parse_mode="Markdown")
     elif msg.photo:
         _ensure_runtime_directory()
-        images_dir = os.path.join(_runtime_dir(), "images")
+        images_dir = os.path.join(RUNTIME_DIR, "images")
         os.makedirs(images_dir, mode=0o700, exist_ok=True)
         if os.name == "posix":
             os.chmod(images_dir, 0o700)
         photo_file = await msg.photo[-1].get_file()
-        save_path = os.path.join(_runtime_dir(), "images", f"{tag.lower()}.jpg")
+        save_path = os.path.join(RUNTIME_DIR, "images", f"{tag.lower()}.jpg")
         await photo_file.download_to_drive(save_path)
         if os.name == "posix":
             os.chmod(save_path, 0o600)
