@@ -99,3 +99,76 @@ def test_gold_bot_safety_configuration_uses_active_scope(monkeypatch):
     assert observed["UNIFIED_DRY_RUN"] == "1"
     assert observed["GOLD_AI_SHADOW_ENABLED"] == "0"
 
+
+
+def test_gold_runtime_paths_are_fixed_at_import(monkeypatch, tmp_path):
+    import importlib
+    import os
+
+    from gold_bot import gold_bot
+
+    path_a = tmp_path / "A"
+    path_b = tmp_path / "B"
+    with engine_environment_scope({
+        "GOLD_RUNTIME_DATA_DIR": str(path_a),
+        "ZAQORA_UNIFIED_MODE": "1",
+    }):
+        importlib.reload(gold_bot)
+        expected_runtime = os.path.abspath(path_a)
+        assert gold_bot.RUNTIME_DIR == expected_runtime
+        assert gold_bot.STICKERS_PATH == os.path.join(expected_runtime, "stickers.json")
+        assert gold_bot.SUBS_PATH == os.path.join(expected_runtime, "subscribers.json")
+
+    with engine_environment_scope({
+        "GOLD_RUNTIME_DATA_DIR": str(path_b),
+        "ZAQORA_UNIFIED_MODE": "1",
+    }):
+        assert gold_bot.RUNTIME_DIR == expected_runtime
+        assert gold_bot.STICKERS_PATH == os.path.join(expected_runtime, "stickers.json")
+        assert gold_bot.SUBS_PATH == os.path.join(expected_runtime, "subscribers.json")
+
+
+def test_gold_operational_flags_read_the_active_scope_after_import():
+    from gold_bot import gold_bot
+
+    with engine_environment_scope({
+        "ADMIN_COMMANDS_ONLY": "0",
+        "TELEGRAM_POLLING_ONLY": "0",
+        "GOLD_AUTO_SCANNER_ENABLED": "0",
+        "GOLD_BROADCAST_ENABLED": "0",
+        "ADMIN_ID": "111",
+        "ZAQORA_UNIFIED_MODE": "1",
+    }):
+        assert gold_bot._admin_commands_only() is False
+        assert gold_bot._telegram_polling_only() is False
+        assert gold_bot._auto_scanner_enabled() is False
+        assert gold_bot._broadcast_enabled() is False
+        assert gold_bot._admin_id() == 111
+
+    with engine_environment_scope({
+        "ADMIN_COMMANDS_ONLY": "0",
+        "TELEGRAM_POLLING_ONLY": "1",
+        "GOLD_AUTO_SCANNER_ENABLED": "1",
+        "GOLD_BROADCAST_ENABLED": "1",
+        "ADMIN_ID": "222",
+        "ZAQORA_UNIFIED_MODE": "1",
+    }):
+        assert gold_bot._admin_commands_only() is False
+        assert gold_bot._telegram_polling_only() is True
+        assert gold_bot._auto_scanner_enabled() is True
+        assert gold_bot._broadcast_enabled() is True
+        assert gold_bot._admin_id() == 222
+
+    with engine_environment_scope({
+        "ADMIN_COMMANDS_ONLY": "1",
+        "TELEGRAM_POLLING_ONLY": "0",
+        "GOLD_AUTO_SCANNER_ENABLED": "1",
+        "GOLD_BROADCAST_ENABLED": "1",
+        "ADMIN_ID": "333",
+        "ZAQORA_UNIFIED_MODE": "1",
+    }):
+        assert gold_bot._admin_commands_only() is True
+        assert gold_bot._telegram_polling_only() is False
+        assert gold_bot._auto_scanner_enabled() is False
+        assert gold_bot._broadcast_enabled() is False
+        assert gold_bot._admin_id() == 333
