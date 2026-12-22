@@ -161,8 +161,17 @@ def _signals_only_report(
     )
     if performance is not None and "Signal Performance Proxy" not in report:
         report += format_signal_performance_report(performance, "Zaqora Gold")
-    # Re-applying the guard (e.g. in the scanner) updates rather than duplicates status.
-    report = report.split("\n\nSignal decision:", 1)[0]
+    # Refresh only the status block; preserve advisory text appended after it.
+    status_marker = "\n\nSignal decision:"
+    status_start = report.find(status_marker)
+    if status_start >= 0:
+        status_end_marker = "Signal performance costs: spread included / commission excluded"
+        status_end = report.find(status_end_marker, status_start)
+        if status_end >= 0:
+            report = (
+                report[:status_start]
+                + report[status_end + len(status_end_marker):]
+            )
     report += (
         f"\n\nSignal decision: {direction}\n"
         "Mode: SIGNALS ONLY\n"

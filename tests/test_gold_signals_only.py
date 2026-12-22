@@ -229,3 +229,21 @@ def test_signals_only_gemini_shadow_returns_original_signal(monkeypatch):
         assert ai_validator.verify_signal_with_gemini(
             "XAU/USD", "5m", "CALL", "test market context"
         ) == "CALL"
+
+
+
+def test_signals_only_status_refresh_preserves_gemini_advisory_text():
+    import gold_bot.gold_bot as gold
+
+    with engine_environment_scope({
+        "GOLD_SIGNALS_ONLY": "1",
+        "GOLD_EXECUTION_COSTS_JSON": "",
+        "ZAQORA_UNIFIED_MODE": "1",
+    }):
+        report = gold._signals_only_report("📌 الإشارة: **PUT**", "PUT")
+        report += "\n\nGemini advisory: observation only"
+        refreshed = gold._signals_only_report(report, "PUT")
+
+    assert "Gemini advisory: observation only" in refreshed
+    assert refreshed.count("Signal decision: PUT") == 1
+    assert "Execution eligibility: NOT_APPLICABLE" in refreshed
