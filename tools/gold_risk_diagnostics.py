@@ -14,7 +14,7 @@ from pathlib import Path
 
 from gold_bot.risk_engine import evaluate_daily_risk, validate_risk_config
 from gold_bot.signal_tracker import DB_PATH
-from unified_bot.config import load_engine_config
+from gold_bot.config import load_gold_environment
 
 BOT_NAMES = ("Zaqora Gold", "Zaqora", "Zaqora_Radar")
 REQUIRED_SYMBOLS = ("XAU/USD",)
@@ -28,7 +28,7 @@ PROCESS_RISK_ENV_KEYS = (
 
 def build_report(db_path: str | Path = DB_PATH) -> dict:
     """Validate and evaluate today's Gold ledger using local dotenv only."""
-    env = load_engine_config("gold", {}).values
+    env = load_gold_environment(environ={})
     ignored = sorted(
         key for key in PROCESS_RISK_ENV_KEYS
         if key in os.environ and str(os.environ[key]) != str(env.get(key, ""))
