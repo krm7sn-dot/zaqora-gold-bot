@@ -20,7 +20,7 @@ _INTERVALS = {
     "1w": 604800, "1W": 604800, "1week": 604800,
     "1M": 2592000, "1month": 2592000,
 }
-_REAL_VOLUME_SOURCES = {"real", "provider_real", "exchange_real", "tick_real"}
+_REAL_VOLUME_SOURCES = {"real", "provider_real", "exchange_real"}
 _MAX_WEEKEND_CLOSURE_SECONDS = 60 * 60 * 60
 
 

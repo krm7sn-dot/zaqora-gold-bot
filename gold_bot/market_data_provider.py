@@ -76,7 +76,7 @@ def _fetch_twelve_data(timeframe: str, outputsize: int, *, environ: Mapping[str,
 
 def volume_profile_enabled(candles: list[dict]) -> bool:
     """Volume Profile requires real provider/exchange volume, never tick or CFD volume."""
-    real_sources = {"real", "provider_real", "exchange_real", "tick_real"}
+    real_sources = {"real", "provider_real", "exchange_real"}
     return bool(candles) and all(
         item.get("volume_source") in real_sources and float(item.get("volume") or 0) > 0
         for item in candles

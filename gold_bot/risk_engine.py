@@ -17,14 +17,13 @@ from gold_bot.config import current_engine_environment, engine_env_get
 from gold_bot.market_data import candle_close_time
 
 _ENGINE_PREFIX = "GOLD"
-_ENGINE_ENV = current_engine_environment("gold")
 
 
 def _engine_setting(
     name: str, default: str = "", environ=None
 ) -> str:
     """Read settings from an explicit snapshot or this engine's runtime snapshot."""
-    env = environ if environ is not None else _ENGINE_ENV
+    env = environ if environ is not None else current_engine_environment("gold")
     key = f"{_ENGINE_PREFIX}_{name}"
     if key in env:
         return str(env[key])
@@ -35,7 +34,7 @@ def _engine_setting(
 
 def _risk_costs_json(environ=None) -> str:
     """Prefer Gold-scoped costs while retaining the legacy Gold env key."""
-    env = environ if environ is not None else _ENGINE_ENV
+    env = environ if environ is not None else current_engine_environment("gold")
     specific = env.get("GOLD_RISK_COSTS_JSON")
     if specific is not None and str(specific).strip():
         return str(specific)

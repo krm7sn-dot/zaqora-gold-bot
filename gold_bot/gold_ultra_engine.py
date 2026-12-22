@@ -80,7 +80,7 @@ class GoldUltraEngine:
         }
         arrays["dt"] = [str(c.get("datetime", "")) for c in candles]
 
-        real_volume_sources = {"real", "provider_real", "exchange_real", "tick_real"}
+        real_volume_sources = {"real", "provider_real", "exchange_real"}
         has_real_vol = bool(rows) and all(
             row["volume"] > 0 and row["volume_source"] in real_volume_sources
             for row in rows

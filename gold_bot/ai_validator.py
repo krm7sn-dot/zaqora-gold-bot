@@ -15,16 +15,16 @@ from gold_bot.safety import SafetyGate
 from gold_bot.provider import request_json
 
 _ENGINE_PREFIX = "GOLD"
-_ENGINE_ENV = current_engine_environment("gold")
 
 
 def _engine_setting(name: str, default: str = "") -> str:
     """Read an engine-specific setting, with legacy fallback only in standalone mode."""
     prefixed_name = f"{_ENGINE_PREFIX}_{name}"
-    if prefixed_name in _ENGINE_ENV:
-        return engine_env_get(prefixed_name, default, _ENGINE_ENV)
-    if _ENGINE_ENV.get("ZAQORA_UNIFIED_MODE") != "1":
-        return engine_env_get(name, default, _ENGINE_ENV)
+    env = current_engine_environment("gold")
+    if prefixed_name in env:
+        return engine_env_get(prefixed_name, default, env)
+    if env.get("ZAQORA_UNIFIED_MODE") != "1":
+        return engine_env_get(name, default, env)
     return default
 
 
@@ -134,7 +134,7 @@ def analyze_market_with_gemini(
         })
         return None
 
-    api_key = engine_env_get("GEMINI_API_KEY", "", _ENGINE_ENV).strip()
+    api_key = engine_env_get("GEMINI_API_KEY", "", current_engine_environment("gold")).strip()
     if not api_key:
         _audit({
             "symbol": symbol,
@@ -150,7 +150,7 @@ def analyze_market_with_gemini(
         if not isinstance(prompt, str) or not prompt.strip():
             raise ValueError("empty_market_prompt")
 
-        model = engine_env_get("GEMINI_MODEL", "gemini-3.8-flash", _ENGINE_ENV).strip() or "gemini-3.8-flash"
+        model = engine_env_get("GEMINI_MODEL", "gemini-3.8-flash", current_engine_environment("gold")).strip() or "gemini-3.8-flash"
 
         endpoint = (
             "https://generativelanguage.googleapis.com/v1beta/models/"
@@ -235,7 +235,7 @@ def verify_signal_with_gemini(
     if direction == "WAIT" or _engine_setting("AI_SHADOW_ENABLED", "0").strip() != "1":
         return direction
 
-    api_key = engine_env_get("GEMINI_API_KEY", "", _ENGINE_ENV).strip()
+    api_key = engine_env_get("GEMINI_API_KEY", "", current_engine_environment("gold")).strip()
     if not api_key:
         _audit({
             "symbol": symbol, "timeframe": tf, "signal": direction,
@@ -243,7 +243,7 @@ def verify_signal_with_gemini(
         })
         return direction
 
-    model = engine_env_get("GEMINI_MODEL", "gemini-3.8-flash", _ENGINE_ENV).strip() or "gemini-3.8-flash"
+    model = engine_env_get("GEMINI_MODEL", "gemini-3.8-flash", current_engine_environment("gold")).strip() or "gemini-3.8-flash"
 
     endpoint = (
         "https://generativelanguage.googleapis.com/v1beta/models/"
