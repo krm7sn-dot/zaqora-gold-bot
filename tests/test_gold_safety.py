@@ -74,3 +74,26 @@ def test_market_diagnostics_scope_allows_market_data_only_under_dry_run(monkeypa
     with pytest.raises(SafetyGateBlocked):
         SafetyGate.require_market_data()
     assert SafetyGate.dry_run_enabled() is True
+
+
+
+def test_process_environment_zero_overrides_configured_dry_run_one(monkeypatch):
+    monkeypatch.setattr(
+        SafetyGate,
+        "_default_environment",
+        {"UNIFIED_DRY_RUN": "1"},
+    )
+    monkeypatch.setenv("UNIFIED_DRY_RUN", "0")
+
+    assert SafetyGate.dry_run_enabled() is False
+
+
+def test_process_environment_one_overrides_configured_dry_run_zero(monkeypatch):
+    monkeypatch.setattr(
+        SafetyGate,
+        "_default_environment",
+        {"UNIFIED_DRY_RUN": "0"},
+    )
+    monkeypatch.setenv("UNIFIED_DRY_RUN", "1")
+
+    assert SafetyGate.dry_run_enabled() is True
