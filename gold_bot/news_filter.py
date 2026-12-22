@@ -1,8 +1,15 @@
 import urllib.parse
 import os, re, json, time, datetime, urllib.parse, urllib.request
+from gold_bot.provider import request_bytes, request_json, request_json_data
+from gold_bot.config import current_engine_environment, engine_env_get
+
+_ENGINE_ENV = current_engine_environment("gold")
+from pathlib import Path
+
+_BASE_DIR = Path(__file__).resolve().parent
 import xml.etree.ElementTree as ET
 
-_CALENDAR_CACHE = {"ts": 0.0, "events": []}
+_CALENDAR_CACHE = {"ts": 0.0, "events": [], "available": False}
 _HEADLINES_CACHE = {"ts": 0.0, "sentiment": "متوازن ⚖️"}
 _PRICE_SNAP_CACHE = {"ts": 0.0, "text": ""}
 
@@ -89,13 +96,10 @@ def _format_remaining(mins: float) -> str:
     return " و ".join(parts) if parts else "أقل من دقيقة"
 
 def _get_td_key() -> str:
-    env_path = os.path.expanduser("~/gold_bot/.gold_env")
-    if os.path.exists(env_path):
-        with open(env_path, "r", encoding="utf-8") as f:
-            for line in f:
-                if line.strip().startswith("TD_API_KEY="):
-                    return line.split("=", 1)[1].strip().strip('"').strip("'")
-    return os.environ.get("TD_API_KEY", "")
+    return (
+        engine_env_get("TD_API_KEY", "", _ENGINE_ENV)
+        or engine_env_get("TWELVE_DATA_API_KEY", "", _ENGINE_ENV)
+    )
 
 def get_gold_price_comparison() -> str:
     now = time.monotonic()
@@ -107,8 +111,8 @@ def get_gold_price_comparison() -> str:
         api_base = "https://api." + "twelvedata.com" + "/time_series?"
         params = urllib.parse.urlencode({"symbol": "XAU/USD", "interval": "1day", "outputsize": 3, "apikey": td_key, "timezone": "Asia/Baghdad"})
         req = urllib.request.Request(api_base + params, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            vals = json.loads(resp.read().decode("utf-8")).get("values", [])
+        data = request_json("twelve_data", req, timeout=8)
+        vals = data.get("values", [])
         if len(vals) >= 2:
             curr_p, prev_close = float(vals[0]["close"]), float(vals[1]["close"])
             diff = curr_p - prev_close
@@ -124,21 +128,70 @@ def get_gold_price_comparison() -> str:
     except Exception: pass
     return ""
 
+def _normalize_calendar_rows(data: list) -> list[dict]:
+    """Validate source rows before selecting USD events."""
+    rows = []
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        country, impact, title, date = (
+            item.get("country"), item.get("impact"),
+            item.get("title"), item.get("date"),
+        )
+        if (not isinstance(country, str) or len(country) != 3
+                or not country.isalpha() or not country.isupper()
+                or impact not in ("High", "Medium", "Low", "Holiday")
+                or not isinstance(title, str) or not title.strip()
+                or not isinstance(date, str) or len(date) < 16
+                or date[10] not in ("T", " ")):
+            continue
+        try:
+            stamp = datetime.datetime.fromisoformat(date.replace("Z", "+00:00"))
+            if stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=datetime.timezone.utc)
+            stamp = stamp.astimezone(datetime.timezone.utc)
+        except (ValueError, OverflowError, OSError):
+            continue
+        rows.append({**item, "date": stamp.isoformat()})
+    return rows
+
+
 def fetch_usd_calendar(force_fresh: bool = False) -> list[dict]:
     now = time.monotonic()
-    ttl = 45 if force_fresh else 1800
-    if _CALENDAR_CACHE["events"] and (now - _CALENDAR_CACHE["ts"]) < ttl:
+    ttl = 1800
+    cache_age = now - float(_CALENDAR_CACHE.get("ts") or 0)
+
+    if not force_fresh and _CALENDAR_CACHE.get("available") and 0 <= cache_age < ttl:
         return _CALENDAR_CACHE["events"]
+
     url = "https://nfs.faireconomy." + "media/ff_calendar_thisweek.json"
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     try:
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-        usd_events = [i for i in data if i.get("country") == "USD" and i.get("impact") in ("High", "Medium")]
-        _CALENDAR_CACHE.update({"ts": now, "events": usd_events})
+        data = request_json_data("economic_calendar", req, timeout=8)
+        if not isinstance(data, list):
+            raise ValueError("invalid calendar response")
+
+        rows = _normalize_calendar_rows(data)
+        if len(rows) != len(data):
+            raise ValueError("calendar contains invalid rows")
+        usd_events = [
+            item for item in rows
+            if item.get("country") == "USD"
+            and item.get("impact") in ("High", "Medium")
+        ]
+        fetched_at = time.monotonic()
+        _CALENDAR_CACHE.update({"ts": fetched_at, "events": usd_events, "available": True})
         return usd_events
+    except ValueError:
+        _CALENDAR_CACHE.update({"ts": 0.0, "events": [], "available": False})
+        return []
     except Exception:
-        return _CALENDAR_CACHE["events"]
+        cache_age = time.monotonic() - float(_CALENDAR_CACHE.get("ts") or 0)
+        if _CALENDAR_CACHE.get("available") and 0 <= cache_age < ttl:
+            return _CALENDAR_CACHE["events"]
+        _CALENDAR_CACHE.update({"events": [], "available": False})
+        return []
+
 
 def get_hidden_market_sentiment() -> str:
     now = time.monotonic()
@@ -152,8 +205,7 @@ def get_hidden_market_sentiment() -> str:
     for feed_url in feeds:
         try:
             req = urllib.request.Request(feed_url, headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=5) as resp:
-                root = ET.fromstring(resp.read())
+            root = ET.fromstring(request_bytes("market_news", req, timeout=5))
             for item in root.findall(".//item")[:8]:
                 t_el = item.find("title")
                 if t_el is not None and t_el.text:
@@ -167,6 +219,15 @@ def get_hidden_market_sentiment() -> str:
 
 def check_gold_news_status(danger_window_mins: int = 30) -> dict:
     events = fetch_usd_calendar(force_fresh=False)
+    if not _CALENDAR_CACHE.get("available"):
+        message = "⚠️ تعذر التحقق من التقويم الاقتصادي؛ تم إيقاف الإشارات احترازياً"
+        return {
+            "available": False,
+            "danger": True,
+            "message": message,
+            "next_news": message,
+            "today_list": [message],
+        }
     now_utc = datetime.datetime.now(datetime.timezone.utc)
     baghdad_tz = datetime.timezone(datetime.timedelta(hours=3))
     today_date = now_utc.astimezone(baghdad_tz).date()
@@ -179,8 +240,13 @@ def check_gold_news_status(danger_window_mins: int = 30) -> dict:
             ev_dt = datetime.datetime.fromisoformat(date_str).astimezone(datetime.timezone.utc)
             ev_baghdad_dt = ev_dt.astimezone(baghdad_tz)
             diff_mins = (ev_dt - now_utc).total_seconds() / 60.0
-            if ev_baghdad_dt.date() != today_date or diff_mins < -15: continue
+            in_danger_window = -danger_window_mins <= diff_mins <= danger_window_mins
+            if not in_danger_window and (ev_baghdad_dt.date() != today_date or diff_mins < -15):
+                continue
             ar_title = translate_title(raw_title)
+            first_danger = ev.get("impact") == "High" and in_danger_window and not danger_msg
+            if first_danger:
+                danger_msg = f"🚨 {ar_title} 🇺🇸"
             ar_time = _format_ar_time(ev_baghdad_dt)
             impact = ev.get("impact", "Medium")
             prev_val = ltr(ev.get("previous")) if ev.get("previous") else "—"
@@ -188,7 +254,7 @@ def check_gold_news_status(danger_window_mins: int = 30) -> dict:
             raw_act = (ev.get("actual") or "").strip()
             act_val = ltr(raw_act) if raw_act else "بانتظار الصدور"
 
-            if impact == "High" and -danger_window_mins <= diff_mins <= danger_window_mins and not danger_msg:
+            if first_danger:
                 if diff_mins > 0:
                     danger_msg = f"🚨 تنبيه : {ar_title} بعد {_format_remaining(diff_mins)} 🇺🇸"
                 else:
@@ -216,7 +282,7 @@ def check_gold_news_status(danger_window_mins: int = 30) -> dict:
     today_list = ["\n\n".join(blocks)] if blocks else [rtl("✅ لا توجد بيانات اقتصادية مؤثرة لهذا اليوم.")]
     up_high = [x for x in today_events if x["impact"] == "High" and x["diff_mins"] > 0]
     next_str = danger_msg if danger_msg else (f"📰 القادم : {up_high[0]['ar_title']} ({up_high[0]['ar_time']}) | بعد {_format_remaining(up_high[0]['diff_mins'])}" if up_high else "📰 لا توجد بيانات حمراء متبقية اليوم")
-    return {"danger": bool(danger_msg), "message": danger_msg or "✅ الأجواء الإخبارية آمنة حالياً", "next_news": next_str, "today_list": today_list}
+    return {"available": True, "danger": bool(danger_msg), "message": danger_msg or "✅ الأجواء الإخبارية آمنة حالياً", "next_news": next_str, "today_list": today_list}
 
 def check_realtime_news_alerts(sent_registry: dict) -> list[str]:
     events = fetch_usd_calendar(force_fresh=True)
@@ -354,7 +420,7 @@ def get_live_news_alerts() -> list:
 import xml.etree.ElementTree as ET
 import html
 
-_SEEN_BREAKING_PATH = os.path.expanduser("~/gold_bot/seen_breaking.json")
+_SEEN_BREAKING_PATH = str(_BASE_DIR / "data" / "seen_breaking.json")
 
 def _load_seen_breaking() -> list:
     try:
@@ -364,20 +430,23 @@ def _load_seen_breaking() -> list:
 
 def _save_seen_breaking(items: list) -> None:
     try:
-        json.dump(items[-150:], open(_SEEN_BREAKING_PATH, "w", encoding="utf-8"))
-    except Exception:
-        pass
+        Path(_SEEN_BREAKING_PATH).parent.mkdir(parents=True, exist_ok=True)
+        tmp = _SEEN_BREAKING_PATH + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(items[-150:], f, ensure_ascii=False)
+        os.replace(tmp, _SEEN_BREAKING_PATH)
+    except Exception as exc:
+        logging.warning("Could not save seen-news cache: %s", exc)
 
 def _tr_en_to_ar(text: str) -> str:
     try:
         q = urllib.parse.quote(text[:450])
         u = "https://" + "api" + "." + "mymemory" + "." + "translated" + "." + "net/get?q=" + q + "&langpair=en|ar"
         req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-            tr = data.get("responseData", {}).get("translatedText", "")
-            if tr and tr.lower() != text.lower():
-                return tr
+        data = request_json_data("news_translation", req, timeout=8)
+        tr = data.get("responseData", {}).get("translatedText", "")
+        if tr and tr.lower() != text.lower():
+            return tr
     except Exception as e:
         print("TR_ERR:", e)
     return text
@@ -417,8 +486,7 @@ def get_breaking_gold_news() -> list:
     for feed_url in feeds:
         try:
             req = urllib.request.Request(feed_url, headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=8) as resp:
-                xml_bytes = resp.read()
+            xml_bytes = request_bytes("market_news", req, timeout=8)
             root = ET.fromstring(xml_bytes)
             items = root.findall(".//item")[:6]
             for it in items:
@@ -469,12 +537,11 @@ def _get_live_xau_price() -> str:
     try:
         u = "https://" + "query1" + "." + "finance" + "." + "yahoo" + "." + "com/v8/finance/chart/GC=F?interval=1m&range=1d"
         req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=5) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-            meta = data["chart"]["result"][0]["meta"]
-            price = meta.get("regularMarketPrice")
-            if price:
-                return f"{float(price):.2f}$"
+        data = request_json_data("gold_quote", req, timeout=5)
+        meta = data["chart"]["result"][0]["meta"]
+        price = meta.get("regularMarketPrice")
+        if price:
+            return f"{float(price):.2f}$"
     except Exception:
         pass
     return ""
@@ -578,3 +645,5 @@ def get_zaqora_exclusive_calendar() -> list:
     if updated:
         _save_seen_breaking(seen)
     return alerts
+
+
