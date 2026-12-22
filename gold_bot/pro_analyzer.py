@@ -2,15 +2,24 @@ from datetime import datetime, timezone
 import numpy as np
 
 class MegaMarketAnalyzer:
-    def __init__(self, candles_ltf: list, candles_h4: list):
+    def __init__(
+        self,
+        candles_ltf: list,
+        candles_h4: list,
+        *,
+        candles_are_closed: bool = False,
+    ):
         """
         candles_ltf / candles_h4: قائمة قواميس (List of Dicts) كل عنصر يحتوي على:
         {'open': float, 'high': float, 'low': float, 'close': float, 'volume': float, 'volume_source': 'real' (للبيانات الموثقة فقط)}
+        Set candles_are_closed=True when the final element is the latest closed bar,
+        rather than an in-progress bar.
         """
         self.ltf_has_real_vol = self._has_complete_real_volume(candles_ltf)
         self.h4_has_real_vol = self._has_complete_real_volume(candles_h4)
         self.ltf = self._prepare_arrays(candles_ltf)
         self.h4 = self._prepare_arrays(candles_h4)
+        self.candles_are_closed = bool(candles_are_closed)
 
     def _has_complete_real_volume(self, candles):
         if hasattr(candles, "to_dict"):
@@ -86,7 +95,10 @@ class MegaMarketAnalyzer:
 
         last_swing_high = highs[-1][1]
         last_swing_low = lows[-1][1]
-        idx = -2 if len(self.h4['close']) >= 2 else -1
+        idx = (
+            -1 if self.candles_are_closed
+            else (-2 if len(self.h4['close']) >= 2 else -1)
+        )
         close_price = self.h4['close'][idx]
 
         if close_price < last_swing_low:
@@ -398,7 +410,7 @@ class MegaMarketAnalyzer:
     def generate_scalping_signal(self):
         """
         محرك السكالبينج اللحظي فائق السرعة (Ultra-Scalping)
-        يقرأ الشمعة الحية والمغلقة مع كسر النطاق المصغر وزخم الفوليوم
+        يقرأ أحدث شمعة متاحة والشمعة السابقة مع كسر النطاق المصغر وزخم الفوليوم
         """
         o, h, l, c, v = self.ltf['open'], self.ltf['high'], self.ltf['low'], self.ltf['close'], self.ltf['volume']
         if len(c) < 15:
@@ -407,7 +419,7 @@ class MegaMarketAnalyzer:
         ema5 = self._ema(c, 5)
         ema13 = self._ema(c, 13)
 
-        # فحص الشمعة الحية (-1) والشمعة المغلقة (-2)
+        # أحدث شمعة متاحة (-1) والشمعة السابقة (-2)؛ وقد تكون الأولى مغلقة بالكامل.
         live_o, live_h, live_l, live_c, live_v = o[-1], h[-1], l[-1], c[-1], v[-1]
         prev_o, prev_h, prev_l, prev_c = o[-2], h[-2], l[-2], c[-2]
 

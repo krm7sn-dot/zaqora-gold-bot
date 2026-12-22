@@ -3,14 +3,25 @@ from gold_bot.market_session import is_rollover_window
 import numpy as np
 
 class GoldUltraEngine:
-    def __init__(self, candles_ltf: list, candles_h4: list, dxy_candles: list = None):
+    def __init__(
+        self,
+        candles_ltf: list,
+        candles_h4: list,
+        dxy_candles: list = None,
+        *,
+        candles_are_closed: bool = False,
+    ):
         self._data_error = None
         self.has_real_vol = False
+        self.candles_are_closed = bool(candles_are_closed)
         self.dxy = None
 
         try:
             self.ltf, self.has_real_vol = self._to_arrays(candles_ltf)
             self.h4, _ = self._to_arrays(candles_h4)
+            if candles_are_closed:
+                self.ltf = self._append_closed_bar_sentinel(self.ltf)
+                self.h4 = self._append_closed_bar_sentinel(self.h4)
         except (TypeError, ValueError, KeyError, OverflowError) as exc:
             self._data_error = str(exc)
             self.ltf = self._empty_arrays()
@@ -19,6 +30,8 @@ class GoldUltraEngine:
         if dxy_candles:
             try:
                 self.dxy, _ = self._to_arrays(dxy_candles)
+                if candles_are_closed:
+                    self.dxy = self._append_closed_bar_sentinel(self.dxy)
             except (TypeError, ValueError, KeyError, OverflowError):
                 self.dxy = None
 
@@ -32,6 +45,21 @@ class GoldUltraEngine:
             "close": empty.copy(),
             "volume": empty.copy(),
             "dt": [],
+        }
+
+    @staticmethod
+    def _append_closed_bar_sentinel(arrays):
+        """Preserve the engine's live-tail indexing when inputs are all closed bars.
+
+        The duplicate is internal only: it lets existing [-2] calculations point
+        at the newest real closed candle without changing strategy conditions.
+        """
+        if not len(arrays.get("close", ())):
+            return arrays
+        return {
+            key: ([*values, values[-1]] if key == "dt"
+                  else np.append(values, values[-1]))
+            for key, values in arrays.items()
         }
 
     def _to_arrays(self, candles):
@@ -116,7 +144,15 @@ class GoldUltraEngine:
         return atr_now / atr_avg
 
     def analyze_macro_cycles_and_fib(self):
-        sh, sl = self._swings(self.h4, 3, 2)
+        h4_swing_data = self.h4
+        if self.candles_are_closed:
+            # The internal duplicate preserves [-2] indexing only; it is not
+            # an independent candle and cannot confirm a new swing point.
+            h4_swing_data = {
+                "high": self.h4["high"][:-1],
+                "low": self.h4["low"][:-1],
+            }
+        sh, sl = self._swings(h4_swing_data, 3, 2)
         c_h4 = self.h4['close']
         ema50 = self._ema(c_h4, 50)
 
