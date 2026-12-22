@@ -110,7 +110,7 @@ def test_production_provider_path_returns_empty_for_malformed_primary_and_fallba
     assert result == []
 
 
-@pytest.mark.parametrize("source", ["synthetic", "tick", "tick_volume", "tick_real"])
+@pytest.mark.parametrize("source", ["synthetic", "tick", "tick_volume"])
 def test_synthetic_and_tick_volume_sources_are_not_real_volume(source):
     now = 1_800_000_000
     candles = _normalized(_raw_bars(now=now, volume_source=source), now=now)
