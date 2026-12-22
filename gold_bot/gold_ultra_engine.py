@@ -13,6 +13,7 @@ class GoldUltraEngine:
     ):
         self._data_error = None
         self.has_real_vol = False
+        self.candles_are_closed = bool(candles_are_closed)
         self.dxy = None
 
         try:
@@ -143,7 +144,15 @@ class GoldUltraEngine:
         return atr_now / atr_avg
 
     def analyze_macro_cycles_and_fib(self):
-        sh, sl = self._swings(self.h4, 3, 2)
+        h4_swing_data = self.h4
+        if self.candles_are_closed:
+            # The internal duplicate preserves [-2] indexing only; it is not
+            # an independent candle and cannot confirm a new swing point.
+            h4_swing_data = {
+                "high": self.h4["high"][:-1],
+                "low": self.h4["low"][:-1],
+            }
+        sh, sl = self._swings(h4_swing_data, 3, 2)
         c_h4 = self.h4['close']
         ema50 = self._ema(c_h4, 50)
 

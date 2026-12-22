@@ -35,6 +35,11 @@ def test_gold_ultra_engine_uses_newest_closed_ltf_and_htf_bar_when_marked_closed
     assert closed.h4["close"][-2] == h4[-1]["close"]
     assert closed.has_real_vol is True
 
+    swing_lengths = []
+    closed._swings = lambda data, left, right: (swing_lengths.append(len(data["high"])) or [], [])
+    closed.analyze_macro_cycles_and_fib()
+    assert swing_lengths == [len(h4)]
+
 
 def test_mega_market_analyzer_uses_newest_closed_ltf_and_h4_bar_when_marked_closed():
     ltf = _bars(70)
