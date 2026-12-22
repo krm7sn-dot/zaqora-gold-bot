@@ -5,26 +5,59 @@ class MegaMarketAnalyzer:
     def __init__(self, candles_ltf: list, candles_h4: list):
         """
         candles_ltf / candles_h4: قائمة قواميس (List of Dicts) كل عنصر يحتوي على:
-        {'open': float, 'high': float, 'low': float, 'close': float, 'volume': float (اختياري)}
+        {'open': float, 'high': float, 'low': float, 'close': float, 'volume': float, 'volume_source': 'real' (للبيانات الموثقة فقط)}
         """
+        self.ltf_has_real_vol = self._has_complete_real_volume(candles_ltf)
+        self.h4_has_real_vol = self._has_complete_real_volume(candles_h4)
         self.ltf = self._prepare_arrays(candles_ltf)
         self.h4 = self._prepare_arrays(candles_h4)
 
+    def _has_complete_real_volume(self, candles):
+        if hasattr(candles, "to_dict"):
+            candles = candles.to_dict("records")
+        if not isinstance(candles, (list, tuple)) or not candles:
+            return False
+
+        real_volume_sources = {"real", "provider_real", "exchange_real", "tick_real"}
+        try:
+            for item in candles:
+                if not isinstance(item, dict) or "volume" not in item:
+                    return False
+                if item["volume"] is None:
+                    return False
+                value = float(item["volume"])
+                source = str(item.get("volume_source") or "").strip().lower()
+                if not np.isfinite(value) or value <= 0 or source not in real_volume_sources:
+                    return False
+            return True
+        except (TypeError, ValueError, OverflowError):
+            return False
+
     def _prepare_arrays(self, candles):
-        # دعم تلقائي إذا تم تمرير DataFrame أو قائمة قواميس
-        if hasattr(candles, 'to_dict'):
-            candles = candles.to_dict('records')
-        
-        o = np.array([float(c['open']) for c in candles], dtype=float)
-        h = np.array([float(c['high']) for c in candles], dtype=float)
-        l = np.array([float(c['low']) for c in candles], dtype=float)
-        c = np.array([float(c['close']) for c in candles], dtype=float)
-        v = np.array([float(c.get('volume', 0)) for c in candles], dtype=float)
-        
-        if np.sum(v) == 0:
-            v = (h - l) * 10000.0
-            
-        return {'open': o, 'high': h, 'low': l, 'close': c, 'volume': v}
+        if hasattr(candles, "to_dict"):
+            candles = candles.to_dict("records")
+        if not isinstance(candles, (list, tuple)) or not candles:
+            raise ValueError("candles must be a non-empty list")
+        rows = []
+        for item in candles:
+            if not isinstance(item, dict):
+                raise ValueError("each candle must be a dictionary")
+            try:
+                row = [float(item[k]) for k in ("open", "high", "low", "close")]
+                volume = float(item.get("volume", 0) or 0)
+            except (KeyError, TypeError, ValueError, OverflowError):
+                raise ValueError("invalid candle OHLCV values") from None
+            if not np.all(np.isfinite(row)) or not np.isfinite(volume):
+                raise ValueError("candle values must be finite")
+            opening, high, low, close = row
+            if high < max(opening, close, low) or low > min(opening, close, high):
+                raise ValueError("inconsistent candle high/low")
+            if volume < 0:
+                raise ValueError("volume cannot be negative")
+            rows.append((*row, volume))
+        data = np.asarray(rows, dtype=float)
+        o, h, l, c, v = data.T
+        return {"open": o, "high": h, "low": l, "close": c, "volume": v}
 
     def _ema(self, arr, span):
         alpha = 2.0 / (span + 1.0)
@@ -72,10 +105,25 @@ class MegaMarketAnalyzer:
         l = self.ltf['low'][-lookback:]
         v = self.ltf['volume'][-lookback:]
 
+        if not self.ltf_has_real_vol:
+            return {
+                "poc": None,
+                "position": "UNAVAILABLE",
+                "delta_bias": "NEUTRAL",
+                "buy_pct": 50.0,
+                "volume_source": "ESTIMATED_OR_INCOMPLETE",
+            }
+
         price_min = np.min(l)
         price_max = np.max(h)
         if price_max == price_min:
-            return {"poc": price_max, "position": "AT_POC", "delta_bias": "NEUTRAL", "buy_pct": 50.0}
+            return {
+                "poc": price_max,
+                "position": "AT_POC",
+                "delta_bias": "NEUTRAL",
+                "buy_pct": 50.0,
+                "volume_source": "REAL" if self.ltf_has_real_vol else "ESTIMATED_OR_INCOMPLETE",
+            }
 
         hist, bin_edges = np.histogram(c, bins=bins, range=(price_min, price_max), weights=v)
         poc_idx = int(np.argmax(hist))
@@ -88,6 +136,15 @@ class MegaMarketAnalyzer:
             pos = "BELOW_POC"
         else:
             pos = "AT_POC"
+
+        if not self.ltf_has_real_vol:
+            return {
+                "poc": poc_price,
+                "position": pos,
+                "delta_bias": "NEUTRAL",
+                "buy_pct": 50.0,
+                "volume_source": "ESTIMATED_OR_INCOMPLETE",
+            }
 
         # زخم الشراء مقابل البيع لآخر 10 شموع
         c10 = self.ltf['close'][-10:]
@@ -113,7 +170,8 @@ class MegaMarketAnalyzer:
             "poc": poc_price,
             "position": pos,
             "delta_bias": delta_bias,
-            "buy_pct": round(float(buy_dominance) * 100, 1)
+            "buy_pct": round(float(buy_dominance) * 100, 1),
+            "volume_source": "REAL"
         }
 
     def analyze_smc_ict(self):
@@ -251,12 +309,13 @@ class MegaMarketAnalyzer:
         elif "BEARISH" in h4_trend:
             bear_score += 30 if h4_trend == "BEARISH" else 15
 
-        if vp["position"] == "ABOVE_POC":
-            bull_score += 10
-            reasons.append(f"📊 السعر فوق POC ({vp['poc']:.5g})")
-        elif vp["position"] == "BELOW_POC":
-            bear_score += 10
-            reasons.append(f"📊 السعر تحت POC ({vp['poc']:.5g})")
+        if vp.get("volume_source") == "REAL":
+            if vp["position"] == "ABOVE_POC":
+                bull_score += 10
+                reasons.append(f"📊 السعر فوق POC ({vp['poc']:.5g})")
+            elif vp["position"] == "BELOW_POC":
+                bear_score += 10
+                reasons.append(f"📊 السعر تحت POC ({vp['poc']:.5g})")
 
         if vp["delta_bias"] == "BUY_MOMENTUM":
             bull_score += 15
@@ -365,7 +424,7 @@ class MegaMarketAnalyzer:
 
         # متوسط الفوليوم لآخر 10 دقائق
         avg_vol = max(np.mean(v[-11:-1]), 1e-9)
-        vol_spike = live_v >= (avg_vol * 1.15) or v[-2] >= (avg_vol * 1.3)
+        vol_spike = self.ltf_has_real_vol and (live_v >= (avg_vol * 1.15) or v[-2] >= (avg_vol * 1.3))
 
         # زخم الشراء/البيع اللحظي في آخر 3 شموع
         vp = self.analyze_volume_profile_and_delta(lookback=20, bins=12)
@@ -419,3 +478,5 @@ class MegaMarketAnalyzer:
             "confidence": 40,
             "reasons": ["⏳ لا يوجد انفجار زخم سكالبينج حالياً (تذبذب داخل النطاق)"]
         }
+
+

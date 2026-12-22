@@ -1,24 +1,16 @@
-# Zaqora Gold Bot ⚔️ (XAU/USD)
+# Zaqora Gold Bot
 
-بوت تداول وتحليل متقدم للذهب (`XAU/USD`) يعمل على **Python** (`python-telegram-bot` + `numpy`) ومصمم للعمل على بيئة **Termux (Android)** وسيرفرات **Linux VPS**.
+Standalone Telegram signal bot for XAU/USD.
 
-## المميزات الرئيسية
-- **المحرك الإمبراطوري (`gold_ultra_engine.py`):** يضم 68 أداة تحليلية تشمل اتجاه `H4`، دورات السوق، فيبوناتشي `0.618`، مدرسة `ICT/SMC` الكاملة (FVG, Order Blocks, Liquidity Sweeps)، بروفايل الحجم (`POC / VAH / VAL`)، وكشف الفخاخ السعرية.
-- **تغطية شاملة للفريمات:** 9 فريمات (`1m, 5m, 15m, 30m, 1H, 4H, 1D, 1W, 1M`) + وضع القناص السريع (`⚡ 1m Scalping`).
-- **عرض بصري ذكي:** إرسال إشارات التداول (`CALL` / `PUT` / `WAIT`) كملصقات وصور مباشرة بدون إزعاج نصي.
-- **غرفة الأخبار الاقتصادية (`news_filter.py`):** فلترة أخبار الدولار اليومية القادمة بتوقيت بغداد وأربيل، مع تنبيهات تلقائية قبل الخبر بـ 5 دقائق ولحظة الصدور وتقييم التأثير المباشر على الدولار والذهب.
-- **الرادار التلقائي (Auto-Scanner):** فحص مستمر للسوق وإرسال التنبيهات الفورية.
+## Scope
+- Gold market analysis, signal engine, risk controls and Telegram delivery.
+- Gold-specific configuration, persistence, provider routing and read-only cTrader support.
+- Independent of Qawi/Forex and the former monorepo.
 
-## هيكلة الملفات
-- `gold_bot.py` : نواة البوت وإدارة الواجهة والفريمات والرادار.
-- `gold_ultra_engine.py` : المحرك التحليلي الرئيسي والمؤشرات المتقدمة.
-- `pro_analyzer.py` : محرك السكالبينج السريع (`1m`).
-- `news_filter.py` : وحدة الأخبار الاقتصادية ومعنويات السوق.
-- `stickers.json` : قاعدة بيانات ملصقات وصور الإشارات.
-- `.gold_env` : ملف المتغيرات السرية (محمي ومستبعد من الرفع عبر `.gitignore`).
+## Setup
+1. Copy `gold_bot/.env.example` to `gold_bot/.env` and configure credentials locally.
+2. Install: `python -m pip install -r requirements.txt`.
+3. Test: `python -m pytest -q`.
+4. Start manually: `python -m gold_bot.gold_bot`.
 
-## أوامر التشغيل السريع
-- `startgold` : تشغيل البوت في الخلفية.
-- `stopgold` : إيقاف البوت.
-- `statusgold` : فحص حالة البوت.
-- `syncgold` : مزامنة التحديثات ورفعها إلى GitHub.
+Keep tokens, API keys, local databases and runtime state out of Git. Live operation remains disabled unless explicitly configured.
