@@ -6,6 +6,7 @@ background-task imports. Callers supply already-fetched candle snapshots.
 from __future__ import annotations
 
 from gold_bot.gold_ultra_engine import GoldUltraEngine
+from gold_bot.market_data import same_candle_provider
 from gold_bot.risk_engine import check_candle_freshness
 
 
@@ -23,10 +24,13 @@ def analyze_gold_multi_candles(candles: dict[str, list[dict]]) -> dict:
         if not fresh:
             return {"signal": "WAIT", "reason": f"{timeframe}: {reason}", "frames": {}}
 
+    if not same_candle_provider(*(candles[timeframe] for timeframe in ("5min", "15min", "1h", "4h", "1day"))):
+        return {"signal": "WAIT", "reason": "Timeframe data providers do not match.", "frames": {}}
+
     try:
-        e5 = GoldUltraEngine(candles["5min"], candles["4h"]).evaluate_gold()
-        e15 = GoldUltraEngine(candles["15min"], candles["4h"]).evaluate_gold()
-        e1h = GoldUltraEngine(candles["1h"], candles["1day"]).evaluate_gold()
+        e5 = GoldUltraEngine(candles["5min"], candles["4h"], candles_are_closed=True).evaluate_gold()
+        e15 = GoldUltraEngine(candles["15min"], candles["4h"], candles_are_closed=True).evaluate_gold()
+        e1h = GoldUltraEngine(candles["1h"], candles["1day"], candles_are_closed=True).evaluate_gold()
     except (TypeError, ValueError, KeyError, IndexError, OverflowError):
         return {"signal": "WAIT", "reason": "Technical engine rejected candle data.", "frames": {}}
 

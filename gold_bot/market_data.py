@@ -103,6 +103,30 @@ def _crosses_weekend(left: dt.datetime, right: dt.datetime) -> bool:
     return False
 
 
+def same_candle_provider(*frames: Any) -> bool:
+    """Require every candle in every timeframe to carry one identical provider."""
+    if not frames:
+        return False
+
+    selected_providers = []
+    for candles in frames:
+        if not isinstance(candles, (list, tuple)) or not candles:
+            return False
+        frame_providers = set()
+        for candle in candles:
+            if not isinstance(candle, dict):
+                return False
+            provider = candle.get("data_provider")
+            if not isinstance(provider, str) or not provider.strip():
+                return False
+            frame_providers.add(provider.strip().lower())
+        if len(frame_providers) != 1:
+            return False
+        selected_providers.append(next(iter(frame_providers)))
+
+    return len(set(selected_providers)) == 1
+
+
 def normalize_candles(
     payload: Any,
     timeframe: str,

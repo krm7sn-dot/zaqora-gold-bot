@@ -2,7 +2,13 @@ from datetime import datetime, timezone
 import numpy as np
 
 class MegaMarketAnalyzer:
-    def __init__(self, candles_ltf: list, candles_h4: list):
+    def __init__(
+        self,
+        candles_ltf: list,
+        candles_h4: list,
+        *,
+        candles_are_closed: bool = False,
+    ):
         """
         candles_ltf / candles_h4: قائمة قواميس (List of Dicts) كل عنصر يحتوي على:
         {'open': float, 'high': float, 'low': float, 'close': float, 'volume': float, 'volume_source': 'real' (للبيانات الموثقة فقط)}
@@ -11,6 +17,16 @@ class MegaMarketAnalyzer:
         self.h4_has_real_vol = self._has_complete_real_volume(candles_h4)
         self.ltf = self._prepare_arrays(candles_ltf)
         self.h4 = self._prepare_arrays(candles_h4)
+        if candles_are_closed:
+            self.ltf = self._append_closed_bar_sentinel(self.ltf)
+            self.h4 = self._append_closed_bar_sentinel(self.h4)
+
+    @staticmethod
+    def _append_closed_bar_sentinel(arrays):
+        """Make the newest closed bar occupy the legacy current-bar index."""
+        if not len(arrays.get("close", ())):
+            return arrays
+        return {key: np.append(values, values[-1]) for key, values in arrays.items()}
 
     def _has_complete_real_volume(self, candles):
         if hasattr(candles, "to_dict"):

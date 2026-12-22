@@ -10,16 +10,29 @@ def test_signal_core_preserves_two_of_three_consensus(monkeypatch):
 
     class Engine:
         calls = 0
-        def __init__(self, ltf, htf):
-            pass
+        def __init__(self, ltf, htf, **kwargs):
+            assert kwargs == {"candles_are_closed": True}
         def evaluate_gold(self):
             Engine.calls += 1
             signal = "CALL" if Engine.calls <= 2 else "WAIT"
             return {"signal": signal, "confidence": 80, "notes": ["ok"]}
 
     monkeypatch.setattr(signal_core, "GoldUltraEngine", Engine)
-    rows = [{"close": 1.0}]
+    rows = [{"close": 1.0, "data_provider": "ctrader"}]
     data = {key: rows for key in ("5min", "15min", "1h", "4h", "1day")}
     result = signal_core.analyze_gold_multi_candles(data)
     assert result["signal"] == "CALL"
     assert result["frames"]["5m"]["signal"] == "CALL"
+
+
+def test_signal_core_fails_closed_when_timeframe_providers_differ(monkeypatch):
+    monkeypatch.setattr(signal_core, "check_candle_freshness", lambda rows, tf: (True, "fresh"))
+    data = {
+        key: [{"close": 1.0, "data_provider": ("twelve_data" if key == "1day" else "ctrader")}]
+        for key in ("5min", "15min", "1h", "4h", "1day")
+    }
+
+    result = signal_core.analyze_gold_multi_candles(data)
+
+    assert result["signal"] == "WAIT"
+    assert result["reason"] == "Timeframe data providers do not match."
