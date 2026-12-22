@@ -78,7 +78,6 @@ def test_same_candle_provider_rejects_different_or_missing_frame_sources():
 def test_mega_market_analyzer_uses_latest_closed_h4_close_for_confirmation(monkeypatch):
     ltf = _bars(70)
     h4 = _bars(24, base=2500.0)
-    h4[-2]["close"] = 2650.0
     h4[-1]["open"] = 2700.0
     h4[-1]["close"] = 2705.0
     h4[-1]["high"] = 2710.0
