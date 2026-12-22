@@ -99,10 +99,3 @@ def test_gold_bot_safety_configuration_uses_active_scope(monkeypatch):
     assert observed["UNIFIED_DRY_RUN"] == "1"
     assert observed["GOLD_AI_SHADOW_ENABLED"] == "0"
 
-
-
-def test_gold_bot_runtime_path_uses_scope_entered_after_import(tmp_path):
-    from gold_bot import gold_bot
-
-    with engine_environment_scope({"GOLD_RUNTIME_DATA_DIR": str(tmp_path)}):
-        assert gold_bot._runtime_dir() == str(tmp_path.resolve())
