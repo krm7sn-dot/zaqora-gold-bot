@@ -24,7 +24,9 @@ def analyze_gold_multi_candles(candles: dict[str, list[dict]]) -> dict:
         if not fresh:
             return {"signal": "WAIT", "reason": f"{timeframe}: {reason}", "frames": {}}
 
-    if not same_candle_provider(*(candles[timeframe] for timeframe in ("5min", "15min", "1h", "4h", "1day"))):
+    if not same_candle_provider(
+        *(candles[timeframe] for timeframe in ("5min", "15min", "1h", "4h", "1day"))
+    ):
         return {"signal": "WAIT", "reason": "Timeframe data providers do not match.", "frames": {}}
 
     try:
