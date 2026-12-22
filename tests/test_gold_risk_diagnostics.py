@@ -11,8 +11,8 @@ def test_report_uses_dotenv_snapshot_and_ignores_shell_risk_overrides(monkeypatc
         "GOLD_RISK_COSTS_JSON": costs,
         "GOLD_RISK_MAX_DAILY_DRAWDOWN_PCT": "2.0",
     }
-    monkeypatch.setattr(diagnostics, "load_engine_config",
-                        lambda name, base: type("Config", (), {"values": snapshot})())
+    monkeypatch.setattr(diagnostics, "load_gold_environment",
+                        lambda environ=None: snapshot)
     monkeypatch.setattr(diagnostics.os, "environ", {
         "GOLD_RISK_COSTS_JSON": "{malformed-shell-json}",
         "RISK_MAX_DAILY_DRAWDOWN_PCT": "not-a-number",
@@ -39,8 +39,8 @@ def test_report_uses_dotenv_snapshot_and_ignores_shell_risk_overrides(monkeypatc
 
 def test_invalid_dotenv_risk_config_fails_closed_without_reading_ledger(monkeypatch):
     snapshot = {"ZAQORA_UNIFIED_MODE": "1", "GOLD_RISK_COSTS_JSON": "{bad"}
-    monkeypatch.setattr(diagnostics, "load_engine_config",
-                        lambda name, base: type("Config", (), {"values": snapshot})())
+    monkeypatch.setattr(diagnostics, "load_gold_environment",
+                        lambda environ=None: snapshot)
     monkeypatch.setattr(diagnostics, "validate_risk_config",
                         lambda symbols, *, environ: (False, "invalid risk limit or RISK_COSTS_JSON"))
     monkeypatch.setattr(
