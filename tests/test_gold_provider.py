@@ -6,7 +6,12 @@ import urllib.request
 
 import pytest
 
-from gold_bot.provider import CircuitOpenError, ProviderCoordinator
+from gold_bot.config import engine_environment_scope
+from gold_bot.provider import (
+    CircuitOpenError,
+    ProviderCoordinator,
+    provider_environment_scope,
+)
 
 
 class _Response:
@@ -434,3 +439,35 @@ def test_provider_cache_ttl_is_checked_after_state_lock_wait(monkeypatch):
         if not released:
             state.lock.release()
     assert len(calls) == 2
+
+
+
+@pytest.mark.parametrize("scope_kind", ["provider", "engine"])
+def test_gemini_boundary_uses_explicit_gold_runtime_scope(monkeypatch, scope_kind):
+    from gold_bot import provider as provider_module
+    from gold_bot.safety import SafetyGateBlocked
+
+    calls = []
+    monkeypatch.setenv("UNIFIED_DRY_RUN", "0")
+    monkeypatch.setattr(
+        urllib.request,
+        "urlopen",
+        lambda *args, **kwargs: (
+            calls.append(True) or _Response({"unexpected": True})
+        ),
+    )
+
+    scope = (
+        provider_environment_scope
+        if scope_kind == "provider"
+        else engine_environment_scope
+    )
+    with scope({"UNIFIED_DRY_RUN": "1"}):
+        with pytest.raises(SafetyGateBlocked):
+            provider_module.request_json(
+                "gemini",
+                _request("https://gemini.invalid/" + scope_kind),
+                timeout=1,
+            )
+
+    assert calls == []
