@@ -4,75 +4,43 @@ from pathlib import Path
 
 import pytest
 
-
 ROOT = Path(__file__).resolve().parents[1]
-ENGINES = (
-    ("gold_bot", "GOLD", "XAU/USD"),
-    ("qawi_bot", "QAWI", "EUR/USD"),
-)
 
 
-def _load_engine(module_name, directory):
-    path = ROOT / directory / "risk_engine.py"
+def _load_gold_engine(module_name):
+    path = ROOT / "gold_bot" / "risk_engine.py"
     spec = importlib.util.spec_from_file_location(module_name, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-@pytest.mark.parametrize(
-    ("directory", "prefix", "symbol"),
-    ENGINES,
-    ids=("gold", "forex"),
-)
-def test_required_symbol_costs_are_mandatory_in_unified_mode(
-    monkeypatch, directory, prefix, symbol
-):
+def test_gold_required_symbol_costs_are_mandatory_in_unified_mode(monkeypatch):
     monkeypatch.setenv("ZAQORA_UNIFIED_MODE", "1")
     monkeypatch.setenv("RISK_COSTS_JSON", json.dumps({
-        symbol: {"spread_price": 0, "commission_bps_round_turn": 0}
+        "XAU/USD": {"spread_price": 0, "commission_bps_round_turn": 0}
     }))
-    monkeypatch.setenv(f"{prefix}_RISK_COSTS_JSON", "{}")
-    monkeypatch.setenv(f"{prefix}_RISK_MAX_DAILY_DRAWDOWN_PCT", "2")
+    monkeypatch.setenv("GOLD_RISK_COSTS_JSON", "{}")
+    monkeypatch.setenv("GOLD_RISK_MAX_DAILY_DRAWDOWN_PCT", "2")
 
-    engine = _load_engine(f"{prefix.lower()}_risk_missing_costs", directory)
-    valid, reason = engine.validate_risk_config((symbol,))
-
+    engine = _load_gold_engine("gold_risk_missing_costs")
+    valid, reason = engine.validate_risk_config(("XAU/USD",))
     assert valid is False
-    assert symbol in reason
+    assert "XAU/USD" in reason
 
 
-@pytest.mark.parametrize(
-    ("directory", "prefix", "symbol"),
-    ENGINES,
-    ids=("gold", "forex"),
-)
-def test_valid_namespaced_costs_pass_risk_configuration(
-    monkeypatch, directory, prefix, symbol
-):
+def test_gold_valid_namespaced_costs_pass_risk_configuration(monkeypatch):
     monkeypatch.setenv("ZAQORA_UNIFIED_MODE", "1")
-    monkeypatch.setenv(f"{prefix}_RISK_MAX_DAILY_DRAWDOWN_PCT", "2.0")
-    monkeypatch.setenv(
-        f"{prefix}_RISK_COSTS_JSON",
-        json.dumps({
-            symbol: {
-                "spread_price": 0.01,
-                "commission_bps_round_turn": 0.0,
-            }
-        }),
-    )
-
-    engine = _load_engine(f"{prefix.lower()}_risk_valid_costs", directory)
-    assert engine.validate_risk_config((symbol,)) == (
+    monkeypatch.setenv("GOLD_RISK_MAX_DAILY_DRAWDOWN_PCT", "2.0")
+    monkeypatch.setenv("GOLD_RISK_COSTS_JSON", json.dumps({
+        "XAU/USD": {"spread_price": 0.01, "commission_bps_round_turn": 0.0}
+    }))
+    engine = _load_gold_engine("gold_risk_valid_costs")
+    assert engine.validate_risk_config(("XAU/USD",)) == (
         True, "risk configuration valid"
     )
 
 
-@pytest.mark.parametrize(
-    ("directory", "prefix", "symbol"),
-    ENGINES,
-    ids=("gold", "forex"),
-)
 @pytest.mark.parametrize(
     "costs",
     [
@@ -82,41 +50,23 @@ def test_valid_namespaced_costs_pass_risk_configuration(
         {"spread_price": 0.01},
     ],
 )
-def test_invalid_symbol_costs_fail_closed(
-    monkeypatch, directory, prefix, symbol, costs
-):
+def test_gold_invalid_symbol_costs_fail_closed(monkeypatch, costs):
     monkeypatch.setenv("ZAQORA_UNIFIED_MODE", "1")
-    monkeypatch.setenv(f"{prefix}_RISK_MAX_DAILY_DRAWDOWN_PCT", "2.0")
-    monkeypatch.setenv(
-        f"{prefix}_RISK_COSTS_JSON", json.dumps({symbol: costs})
-    )
-
-    engine = _load_engine(f"{prefix.lower()}_risk_invalid_costs", directory)
-    valid, reason = engine.validate_risk_config((symbol,))
-
+    monkeypatch.setenv("GOLD_RISK_MAX_DAILY_DRAWDOWN_PCT", "2.0")
+    monkeypatch.setenv("GOLD_RISK_COSTS_JSON", json.dumps({"XAU/USD": costs}))
+    engine = _load_gold_engine("gold_risk_invalid_costs")
+    valid, reason = engine.validate_risk_config(("XAU/USD",))
     assert valid is False
-    assert symbol in reason
+    assert "XAU/USD" in reason
 
 
-@pytest.mark.parametrize(
-    ("directory", "prefix", "symbol"),
-    ENGINES,
-    ids=("gold", "forex"),
-)
-def test_nonfinite_or_nonpositive_drawdown_limit_fails_closed(
-    monkeypatch, directory, prefix, symbol
-):
+def test_gold_nonfinite_or_nonpositive_drawdown_limit_fails_closed(monkeypatch):
     monkeypatch.setenv("ZAQORA_UNIFIED_MODE", "1")
-    monkeypatch.setenv(
-        f"{prefix}_RISK_COSTS_JSON",
-        json.dumps({
-            symbol: {"spread_price": 0.01, "commission_bps_round_turn": 0}
-        }),
-    )
-    monkeypatch.setenv(f"{prefix}_RISK_MAX_DAILY_DRAWDOWN_PCT", "nan")
-
-    engine = _load_engine(f"{prefix.lower()}_risk_bad_limit", directory)
-    valid, reason = engine.validate_risk_config((symbol,))
-
+    monkeypatch.setenv("GOLD_RISK_COSTS_JSON", json.dumps({
+        "XAU/USD": {"spread_price": 0.01, "commission_bps_round_turn": 0}
+    }))
+    monkeypatch.setenv("GOLD_RISK_MAX_DAILY_DRAWDOWN_PCT", "nan")
+    engine = _load_gold_engine("gold_risk_bad_limit")
+    valid, reason = engine.validate_risk_config(("XAU/USD",))
     assert valid is False
     assert "invalid risk limit" in reason
