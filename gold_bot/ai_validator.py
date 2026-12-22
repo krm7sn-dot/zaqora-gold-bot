@@ -11,7 +11,6 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from gold_bot.safety import SafetyGate
 from gold_bot.provider import request_json
 
 _ENGINE_PREFIX = "GOLD"
@@ -86,7 +85,6 @@ def _extract_result(payload: dict) -> dict | None:
 
 def _request_with_retries(request: urllib.request.Request) -> dict:
     """Retry transient Gemini failures while sharing coordinator protection."""
-    SafetyGate.require_ai_provider()
     for attempt in range(_MAX_ATTEMPTS):
         try:
             return request_json("gemini", request, timeout=_TIMEOUT_SECONDS)
