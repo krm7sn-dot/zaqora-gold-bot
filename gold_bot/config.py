@@ -67,6 +67,12 @@ def engine_env_get(
     return str(env.get(key, default))
 
 
+def gold_signals_only_enabled(environ: Mapping[str, str] | None = None) -> bool:
+    """Return explicit Gold signals-only mode; default remains legacy mode."""
+    value = engine_env_get("GOLD_SIGNALS_ONLY", "0", environ)
+    return parse_bool(value, name="GOLD_SIGNALS_ONLY", default=False)
+
+
 def parse_bool(
     value: str | None,
     *,

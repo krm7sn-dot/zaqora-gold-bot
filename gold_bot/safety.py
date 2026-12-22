@@ -105,3 +105,34 @@ class SafetyGate:
     @classmethod
     def require_telegram_send(cls, environ=None) -> None:
         cls.require_external_access("telegram_send", environ)
+
+
+
+class ExecutionBlocked(RuntimeError):
+    """Raised for every execution attempt; this repository has no execution adapter."""
+
+
+def require_execution_allowed(action: str, environ=None) -> None:
+    """Fail closed for all trade/position execution operations.
+
+    Signals-only mode is always non-executable. Legacy mode also remains
+    non-executable: this feature must never introduce trading capability.
+    Any future adapter must call this guard at its own entry point.
+    """
+    from gold_bot.config import gold_signals_only_enabled
+
+    normalized = str(action or "").strip().lower()
+    allowed_actions = {
+        "create_order", "modify_order", "close_order",
+        "open_position", "modify_position", "close_position",
+        "execution_adapter",
+    }
+    if normalized not in allowed_actions:
+        raise ExecutionBlocked("Unknown execution action is blocked.")
+    if gold_signals_only_enabled(environ):
+        raise ExecutionBlocked(
+            f"Execution '{normalized}' is disabled by GOLD_SIGNALS_ONLY."
+        )
+    raise ExecutionBlocked(
+        f"Execution '{normalized}' is unavailable: no execution adapter is enabled."
+    )

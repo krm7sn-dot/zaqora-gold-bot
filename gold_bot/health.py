@@ -16,6 +16,9 @@ def build_health_snapshot(
     risk_status: str = "unknown",
     risk_reason: str = "",
     now: int | None = None,
+    signals_only: bool = False,
+    signal_decision: str = "",
+    commission_status: str = "INCOMPLETE",
 ) -> dict[str, Any]:
     """Return only aggregate health data; never include IDs, payloads, or errors."""
     timestamp = int(time.time()) if now is None else int(now)
@@ -32,6 +35,22 @@ def build_health_snapshot(
         "risk_config": risk_status if risk_status in {"valid", "invalid", "unknown"} else "unknown",
         "risk_reason": " ".join(str(risk_reason).split())[:180] if risk_status == "invalid" else "",
     }
+    if signals_only:
+        snapshot.update({
+            "signals_only": True,
+            "signal_decision": (
+                signal_decision
+                if signal_decision in {"CALL", "PUT", "WAIT"}
+                else "NOT_GENERATED"
+            ),
+            "execution_eligibility": "NOT_APPLICABLE",
+            "commission_status": (
+                commission_status
+                if commission_status in {"CONFIGURED", "INCOMPLETE"}
+                else "INCOMPLETE"
+            ),
+            "signal_performance_costs": "spread included / commission excluded",
+        })
     try:
         path = Path(db_path).expanduser()
         with closing(sqlite3.connect(str(path), timeout=5)) as conn:
@@ -83,7 +102,7 @@ def format_health_report(name: str, snapshot: dict[str, Any]) -> str:
     age = snapshot.get("oldest_queued_age_seconds")
     risk_reason = snapshot.get("risk_reason") or ""
     age_text = "لا توجد رسائل معلقة" if age is None else f"{int(age)} ثانية"
-    return "\n".join([
+    lines = [
         f"🩺 حالة {name}",
         f"الوضع: {labels.get(snapshot.get('mode'), labels['unknown'])}",
         f"قاعدة البيانات: {labels.get(snapshot.get('database'), labels['unknown'])}",
@@ -98,4 +117,13 @@ def format_health_report(name: str, snapshot: dict[str, Any]) -> str:
         f"عامل الاستعادة: {labels.get(snapshot.get('worker'), labels['unknown'])}",
         f"إعدادات المخاطر: {labels.get(snapshot.get('risk_config'), labels['unknown'])}",
         *([f"سبب الحظر: {risk_reason}"] if risk_reason else []),
-    ])
+    ]
+    if snapshot.get("signals_only"):
+        lines.extend([
+            f"Signal decision: {snapshot.get('signal_decision', 'NOT_GENERATED')}",
+            "Mode: SIGNALS ONLY",
+            "Execution eligibility: NOT_APPLICABLE",
+            f"Commission status: {snapshot.get('commission_status', 'INCOMPLETE')}",
+            "Signal performance costs: spread included / commission excluded",
+        ])
+    return "\n".join(lines)

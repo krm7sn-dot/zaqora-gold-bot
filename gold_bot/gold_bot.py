@@ -1,6 +1,6 @@
 import datetime
 import logging
-from gold_bot.config import current_engine_environment, engine_env_get, parse_bool
+from gold_bot.config import current_engine_environment, engine_env_get, parse_bool, gold_signals_only_enabled
 from gold_bot.signal_tracker import DB_PATH, fetch_stats_snapshot, record_signal, start_tracker, shutdown_tracker
 from gold_bot.safety import SafetyGate
 from gold_bot.market_data_provider import fetch_preferred_gold_candles
@@ -12,7 +12,12 @@ from gold_bot.telegram_outbox import (
     persist_signal_and_dispatch, persist_signal_deliveries_and_dispatch,
     telegram_message, run_outbox_worker,
 )
-from gold_bot.risk_engine import check_candle_freshness, evaluate_daily_risk, format_daily_risk_report, validate_risk_config
+from gold_bot.risk_engine import (
+    check_candle_freshness, evaluate_daily_risk, format_daily_risk_report,
+    validate_risk_config, validate_signal_performance_config,
+    evaluate_signal_performance_risk, format_signal_performance_report,
+    execution_commission_status,
+)
 from gold_bot.ai_validator import analyze_market_with_gemini
 from gold_bot.market_intelligence import build_market_snapshot
 from gold_bot import news_filter as gold_news_filter
@@ -64,6 +69,21 @@ def _admin_commands_only() -> bool:
 
 def _telegram_polling_only() -> bool:
     return _gold_flag("TELEGRAM_POLLING_ONLY")
+
+
+def _gold_signals_only_enabled() -> bool:
+    return gold_signals_only_enabled(current_engine_environment("gold"))
+
+
+def _latest_signal_decision() -> str:
+    cached = [
+        entry for entry in _CACHE.values()
+        if isinstance(entry, tuple) and len(entry) >= 2
+    ]
+    if not cached:
+        return "NOT_GENERATED"
+    latest = max(cached, key=lambda entry: entry[0])
+    return latest[1] if latest[1] in {"CALL", "PUT", "WAIT"} else "NOT_GENERATED"
 
 
 def _auto_scanner_enabled() -> bool:
@@ -128,7 +148,66 @@ _CACHE = {}
 _HTF_CACHE = {}
 
 
+def _signals_only_report(
+    report: str, direction: str, performance: dict | None = None
+) -> str:
+    """Render signal decision separately from execution eligibility."""
+    report = report.replace(
+        "🎯 القرار الموحد:",
+        "المرشح الأولي قبل Signal Performance Guard:",
+    ).replace(
+        "📌 الإشارة:",
+        "المرشح الأولي قبل Signal Performance Guard:",
+    )
+    if performance is not None and "Signal Performance Proxy" not in report:
+        report += format_signal_performance_report(performance, "Zaqora Gold")
+    # Refresh only the status block; preserve advisory text appended after it.
+    status_marker = "\n\nSignal decision:"
+    status_start = report.find(status_marker)
+    if status_start >= 0:
+        status_end_marker = "Signal performance costs: spread included / commission excluded"
+        status_end = report.find(status_end_marker, status_start)
+        if status_end >= 0:
+            report = (
+                report[:status_start]
+                + report[status_end + len(status_end_marker):]
+            )
+    report += (
+        f"\n\nSignal decision: {direction}\n"
+        "Mode: SIGNALS ONLY\n"
+        "Execution eligibility: NOT_APPLICABLE\n"
+        f"Commission status: {execution_commission_status(('XAU/USD',))}\n"
+        "Signal performance costs: spread included / commission excluded"
+    )
+    return report
+
+
 def _apply_gold_risk(direction: str, report: str) -> tuple[str, str]:
+    if _gold_signals_only_enabled():
+        if direction not in ("CALL", "PUT"):
+            return direction, _signals_only_report(report, direction)
+        config_valid, config_reason = validate_signal_performance_config(("XAU/USD",))
+        if not config_valid:
+            blocked_report = (
+                report + "\n\n⛔ SIGNAL_PERFORMANCE_CONFIG_INVALID: "
+                + config_reason
+            )
+            return "WAIT", _signals_only_report(blocked_report, "WAIT")
+        performance = evaluate_signal_performance_risk(
+            DB_PATH,
+            ("Zaqora Gold", "Zaqora", "Zaqora_Radar"),
+            required_symbols=("XAU/USD",),
+        )
+        if not performance["allowed"]:
+            blocked_report = (
+                report + "\n\n⛔ Signal performance risk blocked: "
+                + performance["reason"]
+            )
+            return "WAIT", _signals_only_report(
+                blocked_report, "WAIT", performance
+            )
+        return direction, _signals_only_report(report, direction, performance)
+
     if direction not in ("CALL", "PUT"):
         return direction, report
     config_valid, config_reason = validate_risk_config(("XAU/USD",))
@@ -715,10 +794,10 @@ async def auto_scanner_loop(app):
 
             now = time.monotonic()
             if sig_5m != LAST_ALERT_SIG["sig"] or (now - LAST_ALERT_SIG["ts"]) > 1500:
-                alert_text = "**🚨 رادار القناص (توافق 5m + 15m)**\n\n" + rep_5m
                 sig_5m, rep_5m = _apply_gold_risk(sig_5m, rep_5m)
                 if sig_5m not in ("CALL", "PUT"):
                     continue
+                alert_text = "**🚨 رادار القناص (توافق 5m + 15m)**\n\n" + rep_5m
                 deliveries = []
                 if _broadcast_enabled():
                     for subscriber_id in sorted(SUBSCRIBERS):
@@ -755,9 +834,22 @@ async def post_init(app):
     if _unified_dry_run_enabled():
         logging.info("UNIFIED_DRY_RUN enabled; Gold tracker, outbox worker, and scanner remain stopped.")
         return
-    risk_valid, risk_reason = validate_risk_config(("XAU/USD",))
-    if not risk_valid:
-        logging.error("RISK_CONFIG_INVALID: %s; directional Gold signals will be blocked.", risk_reason)
+    if _gold_signals_only_enabled():
+        risk_valid, risk_reason = validate_signal_performance_config(("XAU/USD",))
+        if not risk_valid:
+            logging.error(
+                "SIGNAL_PERFORMANCE_CONFIG_INVALID: %s; directional Gold signals will be blocked.",
+                risk_reason,
+            )
+        else:
+            logging.info(
+                "GOLD_SIGNALS_ONLY enabled: signal performance uses spread only; "
+                "commission is excluded and execution is NOT_APPLICABLE."
+            )
+    else:
+        risk_valid, risk_reason = validate_risk_config(("XAU/USD",))
+        if not risk_valid:
+            logging.error("RISK_CONFIG_INVALID: %s; directional Gold signals will be blocked.", risk_reason)
     start_tracker()
     if _OUTBOX_TASK is None or _OUTBOX_TASK.done():
         _OUTBOX_TASK = asyncio.create_task(
@@ -912,7 +1004,11 @@ async def health_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
             reply_markup=gold_reply_keyboard(),
         )
         return
-    risk_valid, risk_reason = validate_risk_config(("XAU/USD",))
+    signals_only = _gold_signals_only_enabled()
+    if signals_only:
+        risk_valid, risk_reason = validate_signal_performance_config(("XAU/USD",))
+    else:
+        risk_valid, risk_reason = validate_risk_config(("XAU/USD",))
     worker_status = (
         "running" if _OUTBOX_TASK is not None and not _OUTBOX_TASK.done()
         else "stopped" if _OUTBOX_TASK is not None
@@ -925,6 +1021,9 @@ async def health_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         worker_status=worker_status,
         risk_status="valid" if risk_valid else "invalid",
         risk_reason=risk_reason,
+        signals_only=signals_only,
+        signal_decision=_latest_signal_decision(),
+        commission_status=execution_commission_status(("XAU/USD",)),
     )
     await message.reply_text(
         format_health_report("Zaqora Gold", snapshot)
