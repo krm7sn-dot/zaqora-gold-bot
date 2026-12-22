@@ -90,13 +90,22 @@ def test_signals_only_outbox_delivery_is_idempotent_and_has_no_execution_side_ef
         first = enqueue(db, "signals-only:signal:1:chat:123", payload)
         duplicate = enqueue(db, "signals-only:signal:1:chat:123", payload)
         assert first == duplicate
-        bot = FakeBot()
-        first_dispatch = asyncio.run(dispatch_telegram_outbox(str(db), bot))
-        replay_dispatch = asyncio.run(dispatch_telegram_outbox(str(db), bot))
+        first_bot = FakeBot()
+        first_dispatch = asyncio.run(
+            dispatch_telegram_outbox(str(db), first_bot)
+        )
+
+        # Simulate dispatcher/process replacement: reopen the same durable DB
+        # with a new Bot object and a fresh event loop.
+        restarted_bot = FakeBot()
+        replay_dispatch = asyncio.run(
+            dispatch_telegram_outbox(str(db), restarted_bot)
+        )
 
     assert first_dispatch == {"claimed": 1, "delivered": 1, "retried": 0}
     assert replay_dispatch == {"claimed": 0, "delivered": 0, "retried": 0}
     assert len(sent) == 1
+    assert len(restarted_bot.sent) == 0
     assert "Mode: SIGNALS ONLY" in sent[0]["text"]
 
 
