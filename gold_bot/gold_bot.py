@@ -28,6 +28,10 @@ from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ApplicationBuilder, CommandHandler, CallbackQueryHandler, MessageHandler, filters, ContextTypes
 from gold_bot.pro_analyzer import MegaMarketAnalyzer
 from gold_bot.gold_ultra_engine import GoldUltraEngine
+from gold_bot.market_session import (
+    is_rollover_window,
+    is_weekend_market_closure,
+)
 from gold_bot.news_filter import check_gold_news_status, build_full_news_digest, get_zaqora_exclusive_calendar, get_breaking_gold_news
 
 _BG_TASKS = set()
@@ -222,10 +226,29 @@ def check_gold_psych_level(price: float) -> str:
         return f"📍 قرب مستوى نفسي فرعي ({nearest:.2f})"
     return "✅ بعيد عن المستويات النفسية (مساحة حركة مفتوحة)"
 
+def _gold_scalp_session_block_reason(now=None):
+    """Return a block reason for scalp mode during existing UTC closures."""
+    current = now or datetime.datetime.now(datetime.timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=datetime.timezone.utc)
+    current = current.astimezone(datetime.timezone.utc)
+
+    if is_rollover_window(current):
+        return "⛔ تم إيقاف سكالبينغ الذهب خلال فترة Rollover."
+    if is_weekend_market_closure(current):
+        return "⛔ تم إيقاف سكالبينغ الذهب خلال إغلاق السوق الأسبوعي."
+    return None
+
+
 def analyze_gold(mode: str, context_out=None) -> tuple[str, str]:
     if _admin_commands_only():
         return "WAIT", "وضع الإدارة فقط مفعّل؛ تحليل السوق والإشارات محظوران."
     mode = mode if mode == "1M" else mode.lower()
+    if mode == "scalp":
+        session_block = _gold_scalp_session_block_reason()
+        if session_block:
+            return "WAIT", session_block
+
     now = time.monotonic()
     ttl = 45 if mode == "multi" else TF_CONFIG.get(mode, ("5min", "5m", "4h", 30))[3]
     if mode in _CACHE and (now - _CACHE[mode][0]) < ttl:
