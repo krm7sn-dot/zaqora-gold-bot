@@ -8,3 +8,21 @@ __pycache__/
 *.db
 *.sqlite*
 *.jsonl
+
+# Local secrets and credentials
+.gold_env
+*.pem
+*.key
+credentials.json
+*credentials*.json
+
+# Local environments
+venv/
+env/
+.venv*/
+
+# Logs and local backups
+*.log
+logs/
+backups/
+local_backups/
