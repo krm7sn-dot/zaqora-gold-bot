@@ -46,7 +46,8 @@ def test_mega_market_analyzer_uses_newest_closed_ltf_and_h4_bar_when_marked_clos
     assert legacy.ltf["close"][-1] == ltf[-1]["close"]
     assert closed.ltf["close"][-1] == ltf[-1]["close"]
     assert closed.ltf["close"][-2] == ltf[-2]["close"]
-    assert closed.h4["close"][-2] == h4[-1]["close"]
+    assert closed.h4["close"][-1] == h4[-1]["close"]
+    assert closed.h4["close"][-2] == h4[-2]["close"]
     assert np.isfinite(closed.ltf["close"][-1])
 
 
@@ -72,3 +73,23 @@ def test_same_candle_provider_rejects_different_or_missing_frame_sources():
     assert same_candle_provider(ctrader, mixed_inside_frame) is False
     assert same_candle_provider(ctrader, missing_source) is False
     assert same_candle_provider(ctrader, []) is False
+
+
+def test_mega_market_analyzer_uses_latest_closed_h4_close_for_confirmation(monkeypatch):
+    ltf = _bars(70)
+    h4 = _bars(24, base=2500.0)
+    h4[-2]["close"] = 2650.0
+    h4[-1]["open"] = 2700.0
+    h4[-1]["close"] = 2705.0
+    h4[-1]["high"] = 2710.0
+    h4[-1]["low"] = 2695.0
+
+    analyzer = MegaMarketAnalyzer(ltf, h4, candles_are_closed=True)
+    monkeypatch.setattr(
+        analyzer, "_get_swings",
+        lambda data, left, right: ([(3, 2700.0)], [(4, 2400.0)]),
+    )
+
+    bias, _ = analyzer.analyze_h4_trend()
+
+    assert bias == "BULLISH"

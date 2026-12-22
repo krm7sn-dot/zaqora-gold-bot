@@ -17,16 +17,7 @@ class MegaMarketAnalyzer:
         self.h4_has_real_vol = self._has_complete_real_volume(candles_h4)
         self.ltf = self._prepare_arrays(candles_ltf)
         self.h4 = self._prepare_arrays(candles_h4)
-        if candles_are_closed:
-            self.ltf = self._append_closed_bar_sentinel(self.ltf)
-            self.h4 = self._append_closed_bar_sentinel(self.h4)
-
-    @staticmethod
-    def _append_closed_bar_sentinel(arrays):
-        """Make the newest closed bar occupy the legacy current-bar index."""
-        if not len(arrays.get("close", ())):
-            return arrays
-        return {key: np.append(values, values[-1]) for key, values in arrays.items()}
+        self.candles_are_closed = bool(candles_are_closed)
 
     def _has_complete_real_volume(self, candles):
         if hasattr(candles, "to_dict"):
@@ -102,7 +93,10 @@ class MegaMarketAnalyzer:
 
         last_swing_high = highs[-1][1]
         last_swing_low = lows[-1][1]
-        idx = -2 if len(self.h4['close']) >= 2 else -1
+        idx = (
+            -1 if self.candles_are_closed
+            else (-2 if len(self.h4['close']) >= 2 else -1)
+        )
         close_price = self.h4['close'][idx]
 
         if close_price < last_swing_low:
