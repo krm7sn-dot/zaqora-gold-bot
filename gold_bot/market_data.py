@@ -23,6 +23,9 @@ _INTERVALS = {
 _REAL_VOLUME_SOURCES = {"real", "provider_real", "exchange_real", "tick_real"}
 _MAX_WEEKEND_CLOSURE_SECONDS = 60 * 60 * 60
 
+# Stable reason code used when timeframe candle provenance cannot be trusted.
+DATA_PROVIDER_MISMATCH = "DATA_PROVIDER_MISMATCH"
+
 
 class CandleNormalizationError(ValueError):
     """Provider candles cannot safely be normalized."""

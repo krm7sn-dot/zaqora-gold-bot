@@ -55,6 +55,42 @@ def test_gold_decimal_prices_and_real_volume_are_preserved():
     assert result[-1]["volume_source"] == "exchange_real"
 
 
+def test_gold_normalization_keeps_the_newest_closed_candle_and_its_price():
+    rows, now = bars()
+    newest_closed = rows[-1]
+    newest_closed["high"] = "2680.00"
+    newest_closed["close"] = "2677.75"
+
+    result = normalize_candles(rows, "5min", now=now)
+
+    assert result[-1]["datetime"] == newest_closed["datetime"]
+    assert result[-1]["close"] == 2677.75
+    assert result[-1]["closed"] is True
+
+
+def test_gold_normalization_excludes_a_forming_bar_without_dropping_latest_closed():
+    rows, now = bars()
+    newest_closed = rows[-1]
+    newest_closed["high"] = "2680.00"
+    newest_closed["close"] = "2677.75"
+    forming_stamp = dt.datetime.fromtimestamp(now - 60, UTC)
+    rows.append({
+        "datetime": forming_stamp.isoformat().replace("+00:00", "Z"),
+        "open": "9998",
+        "high": "10001",
+        "low": "9997",
+        "close": "10000",
+        "volume": "5",
+        "volume_source": "exchange_real",
+    })
+
+    result = normalize_candles(rows, "5min", now=now)
+
+    assert result[-1]["datetime"] == newest_closed["datetime"]
+    assert result[-1]["close"] == 2677.75
+    assert all(row["close"] != 10000 for row in result)
+
+
 @pytest.mark.parametrize("alias", ["date", "timestamp"])
 def test_gold_timestamp_aliases_are_supported(alias):
     rows, now = bars()

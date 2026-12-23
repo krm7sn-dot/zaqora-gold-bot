@@ -6,7 +6,7 @@ background-task imports. Callers supply already-fetched candle snapshots.
 from __future__ import annotations
 
 from gold_bot.gold_ultra_engine import GoldUltraEngine
-from gold_bot.market_data import same_candle_provider
+from gold_bot.market_data import DATA_PROVIDER_MISMATCH, same_candle_provider
 from gold_bot.risk_engine import check_candle_freshness
 
 
@@ -27,7 +27,7 @@ def analyze_gold_multi_candles(candles: dict[str, list[dict]]) -> dict:
     if not same_candle_provider(
         *(candles[timeframe] for timeframe in ("5min", "15min", "1h", "4h", "1day"))
     ):
-        return {"signal": "WAIT", "reason": "Timeframe data providers do not match.", "frames": {}}
+        return {"signal": "WAIT", "reason": f"{DATA_PROVIDER_MISMATCH}: Timeframe data providers do not match.", "frames": {}}
 
     try:
         e5 = GoldUltraEngine(candles["5min"], candles["4h"], candles_are_closed=True).evaluate_gold()

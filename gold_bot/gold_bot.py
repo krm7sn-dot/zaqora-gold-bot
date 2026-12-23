@@ -4,7 +4,7 @@ from gold_bot.config import current_engine_environment, engine_env_get, parse_bo
 from gold_bot.signal_tracker import DB_PATH, fetch_stats_snapshot, record_signal, start_tracker, shutdown_tracker
 from gold_bot.safety import SafetyGate
 from gold_bot.market_data_provider import fetch_preferred_gold_candles
-from gold_bot.market_data import same_candle_provider
+from gold_bot.market_data import DATA_PROVIDER_MISMATCH, same_candle_provider
 from gold_bot.lifecycle import cancel_and_wait
 from gold_bot.persistence import SignalPersistenceError
 from gold_bot.atomic_json import atomic_write_json
@@ -358,7 +358,7 @@ def analyze_gold(mode: str, context_out=None) -> tuple[str, str]:
         if not same_candle_provider(c_5m, c_15m, c_1h, h4_candles, d1_candles):
             _HTF_CACHE.pop("4h", None)
             _HTF_CACHE.pop("1day", None)
-            return "WAIT", "⛔ مصادر بيانات الفريمات غير متطابقة؛ تم إيقاف الإشارة حتى تتطابق جميع المصادر."
+            return "WAIT", f"⛔ {DATA_PROVIDER_MISMATCH}: مصادر بيانات الفريمات غير متطابقة؛ تم إيقاف الإشارة حتى تتطابق جميع المصادر."
         for frame, frame_tf in ((h4_candles, "4h"), (d1_candles, "1day")):
             fresh, reason = check_candle_freshness(frame, frame_tf)
             if not fresh:
@@ -423,7 +423,7 @@ def analyze_gold(mode: str, context_out=None) -> tuple[str, str]:
             return "WAIT", "⛔ Zaqora Gold: " + freshness_reason
         if not same_candle_provider(candles, htf_candles):
             _HTF_CACHE.pop("4h", None)
-            return "WAIT", "⛔ مصدر بيانات فريم التحليل وH4 غير متطابق؛ تم إيقاف الإشارة."
+            return "WAIT", f"⛔ {DATA_PROVIDER_MISMATCH}: مصدر بيانات فريم التحليل وH4 غير متطابق؛ تم إيقاف الإشارة."
 
         analyzer = MegaMarketAnalyzer(candles, htf_candles, candles_are_closed=True)
         h4_bias, h4_reason = analyzer.analyze_h4_trend()
@@ -452,7 +452,7 @@ def analyze_gold(mode: str, context_out=None) -> tuple[str, str]:
             return "WAIT", "⛔ Zaqora Gold: " + freshness_reason
         if not same_candle_provider(candles, htf_candles):
             _HTF_CACHE.pop(htf_ref, None)
-            return "WAIT", "⛔ مصدر بيانات فريم التحليل والفريم الأعلى غير متطابق؛ تم إيقاف الإشارة."
+            return "WAIT", f"⛔ {DATA_PROVIDER_MISMATCH}: مصدر بيانات فريم التحليل والفريم الأعلى غير متطابق؛ تم إيقاف الإشارة."
         eng = GoldUltraEngine(candles, htf_candles, candles_are_closed=True).evaluate_gold()
         sig, conf, reasons_list = eng["signal"], eng["confidence"], eng["notes"]
 
@@ -813,7 +813,7 @@ async def auto_scanner_loop(app):
                 context_15m.get("ltf"), context_15m.get("htf"),
             ):
                 _HTF_CACHE.pop("4h", None)
-                logging.warning("Gold radar skipped: 5m and 15m provider sources do not match.")
+                logging.warning("%s: Gold radar skipped: 5m and 15m provider sources do not match.", DATA_PROVIDER_MISMATCH)
                 continue
 
             now = time.monotonic()
