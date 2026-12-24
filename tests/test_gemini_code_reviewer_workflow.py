@@ -98,21 +98,25 @@ def _pr_candidate(number=PR_NUMBER, head_sha=HEAD_SHA):
     }
 
 
-def _run_gate(monkeypatch, tmp_path, event, response_for_url):
+def _run_gate(monkeypatch, tmp_path, event, response_for_url, expected_run_id="9001"):
     event_path = tmp_path / "workflow-event.json"
+    run_id_output_path = tmp_path / "run-id-output.txt"
     output_path = tmp_path / "github-output.txt"
     summary_path = tmp_path / "step-summary.md"
 
     event_path.write_text(json.dumps(event), encoding="utf-8")
+    run_id_output_path.write_text("", encoding="utf-8")
     output_path.write_text("", encoding="utf-8")
     summary_path.write_text("", encoding="utf-8")
 
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(event_path))
-    monkeypatch.setenv("GITHUB_OUTPUT", str(output_path))
+    monkeypatch.setenv("GITHUB_OUTPUT", str(run_id_output_path))
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary_path))
     monkeypatch.setenv("GITHUB_API_URL", "https://api.github.com")
     monkeypatch.setenv("GITHUB_REPOSITORY", REPOSITORY)
     monkeypatch.setenv("GH_TOKEN", "offline-test-token")
+    monkeypatch.setenv("EXPECTED_RUN_ID", expected_run_id)
+    monkeypatch.setenv("ACTUAL_RUN_ID", str(event["workflow_run"].get("id", "")))
 
     calls = []
 
@@ -123,20 +127,36 @@ def _run_gate(monkeypatch, tmp_path, event, response_for_url):
 
     monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
 
-    script = _python_step_script("Verify Tests run and Gitleaks gate")
-    exit_code = None
+    def execute_step(step_name, output_path):
+        monkeypatch.setenv("GITHUB_OUTPUT", str(output_path))
+        script = _python_step_script(step_name)
+        with contextlib.redirect_stdout(io.StringIO()):
+            try:
+                exec(compile(script, str(WORKFLOW_PATH), "exec"), {"__name__": "__main__"})
+            except SystemExit as exc:
+                return exc.code
+        return None
 
-    with contextlib.redirect_stdout(io.StringIO()):
-        try:
-            exec(compile(script, str(WORKFLOW_PATH), "exec"), {"__name__": "__main__"})
-        except SystemExit as exc:
-            exit_code = exc.code
+    run_id_exit = execute_step("Verify approved live-test Run ID", run_id_output_path)
+    run_id_output = run_id_output_path.read_text(encoding="utf-8")
 
+    # A blocked Run-ID gate must stop before even the Gitleaks-job API lookup.
+    if "passed=true" not in run_id_output:
+        return {
+            "calls": calls,
+            "output": output_path.read_text(encoding="utf-8"),
+            "run_id_output": run_id_output,
+            "summary": summary_path.read_text(encoding="utf-8"),
+            "exit_code": run_id_exit,
+        }
+
+    gate_exit = execute_step("Verify Tests run and Gitleaks gate", output_path)
     return {
         "calls": calls,
         "output": output_path.read_text(encoding="utf-8"),
+        "run_id_output": run_id_output,
         "summary": summary_path.read_text(encoding="utf-8"),
-        "exit_code": exit_code,
+        "exit_code": gate_exit,
     }
 
 
@@ -270,6 +290,7 @@ def test_fork_pr_is_resolved_when_workflow_run_pull_requests_is_empty(
         response_for_url,
     )
 
+    assert "passed=true" in result["run_id_output"]
     assert "passed=true" in result["output"]
     assert f"pr_number={PR_NUMBER}" in result["output"]
     assert f"expected_head_sha={HEAD_SHA}" in result["output"]
@@ -377,16 +398,21 @@ def test_failed_gitleaks_blocks_pr_lookup_and_diff_retrieval(
     assert not any("/files?" in url for url in result["calls"])
 
     workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
-    assert "if: steps.gitleaks-gate.outputs.passed == 'true'" in workflow
+    assert "if: steps.run-id-gate.outputs.passed == 'true' && steps.gitleaks-gate.outputs.passed == 'true'" in workflow
 
 
-def test_live_review_environment_gate_contract():
+def test_live_review_run_id_gate_contract():
     workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
 
+    assert "gemini-reviewer-live-test" not in workflow
+    assert "environment:" not in workflow
+    assert "pull_request_target" not in workflow
+
     assert (
-        "    environment:\n"
-        "      name: gemini-reviewer-live-test\n"
-    ) in workflow
+        "EXPECTED_RUN_ID: ${{ vars.GEMINI_REVIEWER_LIVE_TEST_RUN_ID }}"
+        in workflow
+    )
+    assert "ACTUAL_RUN_ID: ${{ github.event.workflow_run.id }}" in workflow
 
     assert (
         "permissions:\n"
@@ -395,12 +421,9 @@ def test_live_review_environment_gate_contract():
         "  contents: read\n"
         "  pull-requests: read\n"
     ) in workflow
-
-    assert "pull_request_target" not in workflow
     assert "contents: write" not in workflow
     assert "pull-requests: write" not in workflow
 
-    # Only one secret reference is permitted, scoped to the Gemini step.
     secret_binding = (
         "GEMINI_REVIEWER_API_KEY: "
         "${{ secrets.GEMINI_REVIEWER_API_KEY }}"
@@ -408,26 +431,50 @@ def test_live_review_environment_gate_contract():
     assert workflow.count(secret_binding) == 1
     assert workflow.count("secrets.") == 1
 
+    run_id_start = workflow.index(
+        "      - name: Verify approved live-test Run ID"
+    )
+    checkout_start = workflow.index(
+        "      - name: Checkout trusted default branch only"
+    )
     gate_start = workflow.index(
         "      - name: Verify Tests run and Gitleaks gate"
     )
     fetch_start = workflow.index(
         "      - name: Fetch and sanitize PR changes"
     )
-    assert gate_start < fetch_start
+    assert run_id_start < checkout_start < gate_start < fetch_start
 
-    gate_step = workflow[gate_start:fetch_start]
+    checkout_name = "      - name: Checkout trusted default branch only"
+    checkout_start = workflow.index(checkout_name)
+    checkout_end = workflow.find("\n      - name: ", checkout_start + len(checkout_name))
+    assert checkout_end != -1
+    checkout_step = workflow[checkout_start:checkout_end]
+    assert "if: steps.run-id-gate.outputs.passed == 'true'" in checkout_step
+
+    run_id_step = workflow[run_id_start:checkout_start]
+    gitleaks_step = workflow[gate_start:fetch_start]
     fetch_step = workflow[fetch_start:]
 
-    assert "GEMINI_REVIEWER_API_KEY" not in gate_step
-    assert "call_gemini_review(" not in gate_step
+    assert "GEMINI_REVIEWER_API_KEY" not in run_id_step
+    assert "call_gemini_review(" not in run_id_step
+    assert "GEMINI_REVIEWER_API_KEY" not in gitleaks_step
+    assert "call_gemini_review(" not in gitleaks_step
 
+    assert "if: steps.run-id-gate.outputs.passed == 'true'" in workflow
+    assert (
+        "if: steps.run-id-gate.outputs.passed == 'true' "
+        "&& steps.gitleaks-gate.outputs.passed == 'true'"
+    ) in fetch_step
     assert secret_binding in fetch_step
-    assert "if: steps.gitleaks-gate.outputs.passed == 'true'" in fetch_step
     assert "prepare_review_payload(" in fetch_step
     assert "call_gemini_review(" in fetch_step
 
-    # Keep the existing stale-head protections.
+    # Keep existing Tests, secret-scan, Gitleaks, PR association and stale-SHA gates.
+    assert 'run.get("conclusion") != "success"' in gitleaks_step
+    assert 'job.get("name") == "secret-scan"' in gitleaks_step
+    assert 'step.get("name") == "Gitleaks"' in gitleaks_step
+    assert "candidate_matches(" in gitleaks_step
     assert "STALE_PR_HEAD" in fetch_step
     assert "verify_pr_snapshot(final_pr, expected_sha, repository)" in fetch_step
     assert (
@@ -436,17 +483,104 @@ def test_live_review_environment_gate_contract():
     )
 
 
-def test_live_review_secret_is_not_exposed_in_the_gate_step():
+def test_empty_run_id_variable_blocks_before_any_github_api_request(
+    monkeypatch, tmp_path
+):
+    result = _run_gate(
+        monkeypatch,
+        tmp_path,
+        _event([]),
+        lambda url: pytest.fail(f"Run-ID blocked; API request must not happen: {url}"),
+        expected_run_id="",
+    )
+
+    assert "passed=false" in result["run_id_output"]
+    assert result["calls"] == []
+    assert "Gemini API call: NOT attempted by this gate" in result["summary"]
+
+
+def test_mismatched_run_id_blocks_before_any_github_api_request(
+    monkeypatch, tmp_path
+):
+    result = _run_gate(
+        monkeypatch,
+        tmp_path,
+        _event([]),
+        lambda url: pytest.fail(f"Run-ID blocked; API request must not happen: {url}"),
+        expected_run_id="9002",
+    )
+
+    assert "passed=false" in result["run_id_output"]
+    assert result["calls"] == []
+    assert "Gemini API call: NOT attempted by this gate" in result["summary"]
+
+
+@pytest.mark.parametrize(
+    "invalid_run_id",
+    ["abc", "12x", "0", "-1", "90 01", "letters 123"],
+)
+def test_invalid_run_id_values_block_before_any_github_api_request(
+    monkeypatch, tmp_path, invalid_run_id
+):
+    result = _run_gate(
+        monkeypatch,
+        tmp_path,
+        _event([]),
+        lambda url: pytest.fail(f"Run-ID blocked; API request must not happen: {url}"),
+        expected_run_id=invalid_run_id,
+    )
+
+    assert "passed=false" in result["run_id_output"]
+    assert "passed=true" not in result["run_id_output"]
+    assert result["calls"] == []
+    assert result["output"] == ""
+    assert "Result: BLOCKED" in result["summary"]
+    assert (
+        "Reason: Run ID gate blocked this run "
+        "(variable missing, invalid, or not matching)."
+    ) in result["summary"]
+    assert "PR diff retrieval: NOT attempted by this gate" in result["summary"]
+    assert "Gemini API call: NOT attempted by this gate" in result["summary"]
+    assert invalid_run_id not in result["summary"]
+    assert "9001" not in result["summary"]
+    assert "GEMINI_REVIEWER_API_KEY" not in result["summary"]
+    assert "offline-test-token" not in result["summary"]
+
+
+def test_matching_run_id_still_requires_remaining_security_gates(
+    monkeypatch, tmp_path
+):
+    def response_for_url(url):
+        if "/actions/runs/9001/jobs?" in url:
+            return _jobs_response(gitleaks_conclusion="failure")
+        raise AssertionError(f"Gitleaks failure must block PR lookup: {url}")
+
+    result = _run_gate(
+        monkeypatch,
+        tmp_path,
+        _event([]),
+        response_for_url,
+        expected_run_id="9001",
+    )
+
+    assert "passed=true" in result["run_id_output"]
+    assert "passed=false" in result["output"]
+    assert len(result["calls"]) == 1
+    assert "/actions/runs/9001/jobs?" in result["calls"][0]
+    assert not any("/commits/" in url for url in result["calls"])
+    assert not any("/files?" in url for url in result["calls"])
+
+
+def test_live_review_secret_is_not_exposed_before_run_id_and_gitleaks_gates():
     workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
 
-    gate_start = workflow.index(
-        "      - name: Verify Tests run and Gitleaks gate"
+    run_id_start = workflow.index(
+        "      - name: Verify approved live-test Run ID"
     )
     fetch_start = workflow.index(
         "      - name: Fetch and sanitize PR changes"
     )
+    gated_steps = workflow[run_id_start:fetch_start]
 
-    gate_step = workflow[gate_start:fetch_start]
-
-    assert "GEMINI_REVIEWER_API_KEY" not in gate_step
-    assert "call_gemini_review(" not in gate_step
+    assert "GEMINI_REVIEWER_API_KEY" not in gated_steps
+    assert "call_gemini_review(" not in gated_steps
