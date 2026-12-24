@@ -15,11 +15,51 @@ jobs:
   prepare-review:
     if: ${{ github.event.workflow_run.event == 'pull_request' }}
     runs-on: ubuntu-latest
-    environment:
-      name: gemini-reviewer-live-test
-
     steps:
+      - name: Verify approved live-test Run ID
+        id: run-id-gate
+        env:
+          EXPECTED_RUN_ID: ${{ vars.GEMINI_REVIEWER_LIVE_TEST_RUN_ID }}
+          ACTUAL_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          python - <<'PY'
+          import os
+          import re
+
+          expected = os.environ.get("EXPECTED_RUN_ID", "").strip()
+          actual = os.environ.get("ACTUAL_RUN_ID", "").strip()
+          valid_id = re.compile(r"[1-9][0-9]*\Z")
+          passed = bool(
+              valid_id.fullmatch(expected)
+              and valid_id.fullmatch(actual)
+              and expected == actual
+          )
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as stream:
+              stream.write(f"passed={str(passed).lower()}\n")
+
+          reason = (
+              "Run ID matched; remaining security gates are still required."
+              if passed
+              else "Run ID gate blocked this run (variable missing, invalid, or not matching)."
+          )
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as stream:
+              stream.write(
+                  "## Gemini reviewer Run-ID gate\n\n"
+                  f"- Result: {'PASSED' if passed else 'BLOCKED'}\n"
+                  f"- Reason: {reason}\n"
+                  "- PR diff retrieval: NOT attempted by this gate\n"
+                  "- Gemini API call: NOT attempted by this gate\n"
+              )
+
+          if passed:
+              print("::notice::Run-ID gate passed; all remaining gates remain mandatory.")
+          else:
+              print(f"::notice::{reason}")
+          PY
+
       - name: Checkout trusted default branch only
+        if: steps.run-id-gate.outputs.passed == 'true'
         uses: actions/checkout@v7
         with:
           ref: ${{ github.event.repository.default_branch }}
@@ -27,6 +67,7 @@ jobs:
 
       - name: Verify Tests run and Gitleaks gate
         id: gitleaks-gate
+        if: steps.run-id-gate.outputs.passed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_EVENT_PATH: ${{ github.event_path }}
@@ -242,7 +283,7 @@ jobs:
           PY
 
       - name: Fetch and sanitize PR changes
-        if: steps.gitleaks-gate.outputs.passed == 'true'
+        if: steps.run-id-gate.outputs.passed == 'true' && steps.gitleaks-gate.outputs.passed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GEMINI_REVIEWER_API_KEY: ${{ secrets.GEMINI_REVIEWER_API_KEY }}
