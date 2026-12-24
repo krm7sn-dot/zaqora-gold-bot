@@ -1,0 +1,500 @@
+name: Gemini Code Reviewer - Phase 1
+
+on:
+  workflow_run:
+    workflows: ["Tests"]
+    types: [completed]
+
+permissions:
+  actions: read
+  checks: read
+  contents: read
+  pull-requests: read
+
+jobs:
+  prepare-review:
+    if: ${{ github.event.workflow_run.event == 'pull_request' }}
+    runs-on: ubuntu-latest
+    environment:
+      name: gemini-reviewer-live-test
+
+    steps:
+      - name: Checkout trusted default branch only
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Verify Tests run and Gitleaks gate
+        id: gitleaks-gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_EVENT_PATH: ${{ github.event_path }}
+          GITHUB_API_URL: ${{ github.api_url }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import re
+          from urllib.request import Request, urlopen
+
+          MAX_API_RESPONSE_BYTES = 1_000_000
+
+          def write_summary(text):
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as stream:
+                  stream.write(text + "\n")
+
+          def blocked(reason):
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as stream:
+                  stream.write("passed=false\n")
+              print(f"::warning::{reason}")
+              write_summary(
+                  "## Phase 1 - Gitleaks gate\n\n"
+                  "- Result: BLOCKED\n"
+                  f"- Reason: {reason}\n"
+                  "- PR diff retrieval: NOT attempted\n"
+                  "- Payload preparation: NOT attempted\n"
+              )
+              raise SystemExit(0)
+
+          def api_get(url):
+              request = Request(
+                  url,
+                  headers={
+                      "Authorization": f"Bearer {os.environ['GH_TOKEN']}",
+                      "Accept": "application/vnd.github+json",
+                      "X-GitHub-Api-Version": "2022-11-28",
+                  },
+              )
+              with urlopen(request, timeout=20) as response:
+                  raw = response.read(MAX_API_RESPONSE_BYTES + 1)
+
+              if len(raw) > MAX_API_RESPONSE_BYTES:
+                  raise RuntimeError("GitHub API response exceeded the safety limit.")
+
+              return json.loads(raw)
+
+          def candidate_matches(candidate, expected_sha, repository):
+              if not isinstance(candidate, dict):
+                  return False
+
+              number = candidate.get("number")
+              head = candidate.get("head") or {}
+              base = candidate.get("base") or {}
+              base_repo = base.get("repo") or {}
+              actual_sha = head.get("sha")
+
+              return (
+                  type(number) is int
+                  and number > 0
+                  and isinstance(actual_sha, str)
+                  and actual_sha.lower() == expected_sha.lower()
+                  and base_repo.get("full_name") == repository
+              )
+
+          try:
+              with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as stream:
+                  event = json.load(stream)
+
+              run = event.get("workflow_run") or {}
+              repository = os.environ["GITHUB_REPOSITORY"]
+
+              if (event.get("repository") or {}).get("full_name") != repository:
+                  blocked("Repository identity could not be verified.")
+
+              if run.get("name") != "Tests":
+                  blocked("The completed workflow was not the expected Tests workflow.")
+
+              if run.get("event") != "pull_request":
+                  blocked("The upstream run was not triggered by a pull request.")
+
+              if run.get("conclusion") != "success":
+                  blocked("The overall Tests workflow did not succeed.")
+
+              run_id = run.get("id")
+              if type(run_id) is not int or run_id <= 0:
+                  blocked("The upstream workflow run ID is invalid.")
+
+              expected_head_sha = run.get("head_sha")
+              if (
+                  not isinstance(expected_head_sha, str)
+                  or not re.fullmatch(r"[0-9a-fA-F]{40}", expected_head_sha)
+              ):
+                  blocked("The upstream workflow head SHA is missing or invalid.")
+
+              token = os.environ.get("GH_TOKEN")
+              if not token:
+                  blocked("The read-only GitHub token is unavailable.")
+
+              api_url = os.environ["GITHUB_API_URL"].rstrip("/")
+
+              # Verify the exact upstream run and the named Gitleaks step
+              # before attempting PR association lookup or retrieving any diff.
+              jobs_url = (
+                  f"{api_url}/repos/{repository}/actions/runs/"
+                  f"{run_id}/jobs?per_page=100"
+              )
+              jobs_data = api_get(jobs_url)
+
+              jobs = jobs_data.get("jobs") if isinstance(jobs_data, dict) else None
+              if (
+                  not isinstance(jobs, list)
+                  or jobs_data.get("total_count") != len(jobs)
+              ):
+                  blocked("The complete upstream jobs list could not be verified.")
+
+              secret_jobs = [
+                  job for job in jobs
+                  if isinstance(job, dict) and job.get("name") == "secret-scan"
+              ]
+              if (
+                  len(secret_jobs) != 1
+                  or secret_jobs[0].get("conclusion") != "success"
+              ):
+                  blocked("The secret-scan job is missing, duplicated, or unsuccessful.")
+
+              steps = secret_jobs[0].get("steps")
+              if not isinstance(steps, list):
+                  blocked("The secret-scan step results are unavailable.")
+
+              gitleaks_steps = [
+                  step for step in steps
+                  if isinstance(step, dict) and step.get("name") == "Gitleaks"
+              ]
+              if (
+                  len(gitleaks_steps) != 1
+                  or gitleaks_steps[0].get("conclusion") != "success"
+              ):
+                  blocked("The Gitleaks step is missing, duplicated, or unsuccessful.")
+
+              # Prefer the PR association included in the workflow_run event.
+              # If it is empty, resolve the commit SHA using GitHub's
+              # read-only List pull requests associated with a commit API.
+              pull_requests = run.get("pull_requests")
+              if pull_requests is None:
+                  pull_requests = []
+
+              if not isinstance(pull_requests, list):
+                  blocked("The workflow_run pull request metadata is invalid.")
+
+              if len(pull_requests) > 1:
+                  blocked("More than one pull request is associated with this workflow run.")
+
+              if len(pull_requests) == 1:
+                  candidates = pull_requests
+              else:
+                  association_url = (
+                      f"{api_url}/repos/{repository}/commits/"
+                      f"{expected_head_sha}/pulls?per_page=100&page=1"
+                  )
+                  associated_prs = api_get(association_url)
+
+                  if not isinstance(associated_prs, list):
+                      blocked("The commit-to-pull-request API response is invalid.")
+
+                  # A full page may be truncated. Do not guess or select from
+                  # an incomplete candidate set.
+                  if len(associated_prs) >= 100:
+                      blocked("The commit-to-pull-request candidate list may be incomplete.")
+
+                  candidates = [
+                      candidate for candidate in associated_prs
+                      if candidate_matches(
+                          candidate,
+                          expected_head_sha,
+                          repository,
+                      )
+                  ]
+
+              if len(candidates) != 1:
+                  blocked("A single trustworthy pull request could not be identified.")
+
+              selected_pr = candidates[0]
+              if not candidate_matches(
+                  selected_pr,
+                  expected_head_sha,
+                  repository,
+              ):
+                  blocked("The selected pull request does not match the CI head SHA and base repository.")
+
+              pr_number = selected_pr.get("number")
+
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as stream:
+                  stream.write("passed=true\n")
+                  stream.write(f"pr_number={pr_number}\n")
+                  stream.write(f"expected_head_sha={expected_head_sha}\n")
+
+              write_summary(
+                  "## Phase 1 - Gitleaks gate\n\n"
+                  "- Result: PASSED\n"
+                  "- Tests workflow: success\n"
+                  "- secret-scan job: success\n"
+                  "- Gitleaks step: success\n"
+                  "- PR association: uniquely verified\n"
+                  "- PR diff retrieval: permitted for the next gated step only\n"
+              )
+
+          except SystemExit:
+              raise
+          except Exception as exc:
+              blocked(f"Gitleaks or PR association verification unavailable ({type(exc).__name__}).")
+          PY
+
+      - name: Fetch and sanitize PR changes
+        if: steps.gitleaks-gate.outputs.passed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GEMINI_REVIEWER_API_KEY: ${{ secrets.GEMINI_REVIEWER_API_KEY }}
+          GITHUB_API_URL: ${{ github.api_url }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ steps.gitleaks-gate.outputs.pr_number }}
+          EXPECTED_HEAD_SHA: ${{ steps.gitleaks-gate.outputs.expected_head_sha }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import re
+          from urllib.request import Request, urlopen
+
+          from tools.gemini_code_reviewer import (
+              is_sensitive_path,
+              prepare_review_payload,
+          )
+          from tools.gemini_code_reviewer_api import (
+              GeminiReviewUnavailable,
+              call_gemini_review,
+              render_review_summary,
+              render_unavailable_summary,
+          )
+          from pathlib import Path
+
+          MAX_TOTAL_RESPONSE_BYTES = 2_000_000
+          MAX_PAGE_BYTES = 1_000_000
+          MAX_PAGES = 20
+          total_response_bytes = 0
+
+          class StalePrHeadError(Exception):
+              """Raised when the pull request head no longer matches the CI SHA."""
+
+          def write_summary(text):
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as stream:
+                  stream.write(text + "\n")
+
+          def api_get(url):
+              global total_response_bytes
+
+              remaining = MAX_TOTAL_RESPONSE_BYTES - total_response_bytes
+              if remaining <= 0:
+                  raise RuntimeError("GitHub API response limit exceeded.")
+
+              limit = min(MAX_PAGE_BYTES, remaining)
+              request = Request(
+                  url,
+                  headers={
+                      "Authorization": f"Bearer {os.environ['GH_TOKEN']}",
+                      "Accept": "application/vnd.github+json",
+                      "X-GitHub-Api-Version": "2022-11-28",
+                  },
+              )
+
+              with urlopen(request, timeout=30) as response:
+                  raw = response.read(limit + 1)
+
+              if len(raw) > limit:
+                  raise RuntimeError("GitHub API response limit exceeded.")
+
+              total_response_bytes += len(raw)
+              return json.loads(raw)
+
+          def verify_pr_snapshot(pr_data, expected_sha, repository):
+              if not isinstance(pr_data, dict):
+                  raise RuntimeError("Invalid pull request API response.")
+
+              actual_sha = (pr_data.get("head") or {}).get("sha")
+              base_repository = (
+                  (pr_data.get("base") or {}).get("repo") or {}
+              ).get("full_name")
+
+              if base_repository != repository:
+                  raise RuntimeError("Pull request base repository did not match.")
+
+              if (
+                  not isinstance(actual_sha, str)
+                  or actual_sha.lower() != expected_sha.lower()
+              ):
+                  raise StalePrHeadError(
+                      "Pull request head SHA no longer matches the CI SHA."
+                  )
+
+          try:
+              repository = os.environ["GITHUB_REPOSITORY"]
+              pr_number = os.environ["PR_NUMBER"]
+              expected_sha = os.environ["EXPECTED_HEAD_SHA"]
+
+              if (
+                  not pr_number.isdigit()
+                  or not re.fullmatch(r"[0-9a-fA-F]{40}", expected_sha)
+              ):
+                  raise RuntimeError("Invalid gated pull request metadata.")
+
+              api_url = os.environ["GITHUB_API_URL"].rstrip("/")
+              base_url = f"{api_url}/repos/{repository}/pulls/{pr_number}"
+
+              # Read the PR immediately before retrieving its changed files.
+              initial_pr = api_get(base_url)
+              verify_pr_snapshot(initial_pr, expected_sha, repository)
+
+              changed_files = []
+              completed_pagination = False
+
+              for page in range(1, MAX_PAGES + 1):
+                  page_url = f"{base_url}/files?per_page=100&page={page}"
+                  page_items = api_get(page_url)
+
+                  if not isinstance(page_items, list):
+                      raise RuntimeError("Invalid pull request files response.")
+
+                  changed_files.extend(page_items)
+
+                  if len(page_items) < 100:
+                      completed_pagination = True
+                      break
+
+              if not completed_pagination:
+                  raise RuntimeError("Pull request file pagination limit reached.")
+
+              # Re-read the PR only after every file page has been retrieved.
+              # No diff entries are built and no payload is prepared until this
+              # second SHA check succeeds.
+              final_pr = api_get(base_url)
+              verify_pr_snapshot(final_pr, expected_sha, repository)
+
+              if not changed_files:
+                  raise RuntimeError("No changed files were returned.")
+
+              entries = []
+
+              for item in changed_files:
+                  if not isinstance(item, dict):
+                      raise RuntimeError("Invalid changed-file entry.")
+
+                  path = item.get("filename")
+                  previous_path = item.get("previous_filename")
+
+                  if not isinstance(path, str) or not path.strip():
+                      raise RuntimeError("A changed file has an invalid path.")
+
+                  if previous_path is not None and not isinstance(previous_path, str):
+                      raise RuntimeError("A renamed file has an invalid previous path.")
+
+                  sensitive_path = is_sensitive_path(path)
+                  sensitive_previous_path = (
+                      is_sensitive_path(previous_path)
+                      if previous_path is not None
+                      else False
+                  )
+
+                  entry = {"path": path}
+
+                  if (
+                      sensitive_path
+                      or sensitive_previous_path
+                      or "patch" not in item
+                  ):
+                      entry["binary"] = True
+                  else:
+                      patch = item["patch"]
+                      if not isinstance(patch, str):
+                          raise RuntimeError("Changed-file patch is not text.")
+                      entry["patch"] = patch
+
+                  entries.append(entry)
+
+              payload = prepare_review_payload(
+                  entries,
+                  gitleaks_passed=True,
+              )
+
+              if payload is None:
+                  raise RuntimeError("Safe payload preparation failed.")
+
+              # Final SHA check immediately before any external Gemini request.
+              final_pr_before_ai = api_get(base_url)
+              verify_pr_snapshot(final_pr_before_ai, expected_sha, repository)
+
+              included_count = len(payload["files"])
+              omitted_count = payload["omitted_file_count"]
+              ci_summary = (
+                  "Tests workflow: success; secret-scan job: success; "
+                  "Gitleaks step: success; "
+                  f"Changed files: {len(changed_files)}; "
+                  f"Included files: {included_count}; "
+                  f"Omitted files: {omitted_count}; "
+                  "PR head SHA verified: yes."
+              )
+              api_key = os.environ.get("GEMINI_REVIEWER_API_KEY", "")
+              if not api_key:
+                  review_summary = render_unavailable_summary("missing_secret")
+              else:
+                  prompt = Path(".github/prompts/gemini-code-reviewer.md").read_text(
+                      encoding="utf-8"
+                  )
+                  try:
+                      review = call_gemini_review(
+                          api_key=api_key,
+                          payload=payload,
+                          ci_summary=ci_summary,
+                          prompt=prompt,
+                          gitleaks_passed=True,
+                          head_sha_verified=True,
+                      )
+                  except GeminiReviewUnavailable as exc:
+                      review_summary = render_unavailable_summary(exc.code)
+                  else:
+                      review_summary = render_review_summary(review)
+              write_summary(review_summary)
+              print("Gemini reviewer finished with a validated advisory status.")
+
+              included_count = len(payload["files"])
+              omitted_count = payload["omitted_file_count"]
+              preparation_status = payload["status"].upper()
+
+              write_summary(
+                  "## Gemini Code Reviewer - Phase 2 preparation\n\n"
+                  "- Gitleaks gate: PASSED\n"
+                  f"- Pull request: #{pr_number}\n"
+                  f"- CI head SHA: {expected_sha}\n"
+                  "- Post-pagination SHA verification: PASSED\n"
+                  f"- Changed files received: {len(changed_files)}\n"
+                  f"- Files included after sanitization: {included_count}\n"
+                  f"- Files omitted: {omitted_count}\n"
+                  f"- Preparation status: {preparation_status}\n"
+                  "- Gemini review result: see validated Phase 2 section above\n"
+                  "- Raw diff: NOT written to the workflow summary or an artifact\n"
+                  "- Prepared payload: kept in memory only\n"
+              )
+
+              print("Phase 1 preparation completed. No AI review was performed.")
+
+          except StalePrHeadError:
+              write_summary(
+                  "## Gemini Code Reviewer - Phase 1\n\n"
+                  "- Preparation status: STALE_PR_HEAD\n"
+                  "- PR head changed or no longer matches the CI head SHA.\n"
+                  "- Payload preparation: NOT attempted\n"
+                  "- AI analysis: NOT PERFORMED\n"
+              )
+              print("::warning::STALE_PR_HEAD: pull request changed during file retrieval.")
+              raise SystemExit(1)
+          except Exception as exc:
+              write_summary(
+                  "## Gemini Code Reviewer - Phase 1\n\n"
+                  "- Preparation status: REVIEW_UNAVAILABLE\n"
+                  "- Payload preparation: NOT confirmed\n"
+                  "- AI analysis: NOT PERFORMED\n"
+                  "- Diff contents: NOT printed or uploaded\n"
+              )
+              print(f"::error::Safe PR preparation failed ({type(exc).__name__}).")
+              raise SystemExit(1)
+          PY
