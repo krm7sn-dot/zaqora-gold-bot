@@ -71,21 +71,35 @@ def _jobs_response(gitleaks_conclusion="success", job_conclusion="success"):
     }
 
 
-def _event(pull_requests):
+def _event(
+    pull_requests=None,
+    *,
+    head_sha=HEAD_SHA,
+    run_id=9001,
+    include_pull_requests=True,
+    repository=REPOSITORY,
+):
+    workflow_run = {
+        "name": "Tests",
+        "event": "pull_request",
+        "conclusion": "success",
+        "id": run_id,
+        "head_sha": head_sha,
+    }
+    if include_pull_requests:
+        workflow_run["pull_requests"] = pull_requests
+
     return {
-        "repository": {"full_name": REPOSITORY},
-        "workflow_run": {
-            "name": "Tests",
-            "event": "pull_request",
-            "conclusion": "success",
-            "id": 9001,
-            "head_sha": HEAD_SHA,
-            "pull_requests": pull_requests,
-        },
+        "repository": {"full_name": repository},
+        "workflow_run": workflow_run,
     }
 
 
-def _pr_candidate(number=PR_NUMBER, head_sha=HEAD_SHA):
+def _pr_candidate(
+    number=PR_NUMBER,
+    head_sha=HEAD_SHA,
+    base_repository=REPOSITORY,
+):
     return {
         "number": number,
         "head": {
@@ -93,12 +107,19 @@ def _pr_candidate(number=PR_NUMBER, head_sha=HEAD_SHA):
             "repo": {"full_name": "contributor/project"},
         },
         "base": {
-            "repo": {"full_name": REPOSITORY},
+            "repo": {"full_name": base_repository},
         },
     }
 
 
-def _run_gate(monkeypatch, tmp_path, event, response_for_url, expected_run_id="9001"):
+def _run_gate(
+    monkeypatch,
+    tmp_path,
+    event,
+    response_for_url,
+    expected_run_id="9001",
+    repository=REPOSITORY,
+):
     event_path = tmp_path / "workflow-event.json"
     run_id_output_path = tmp_path / "run-id-output.txt"
     output_path = tmp_path / "github-output.txt"
@@ -113,7 +134,7 @@ def _run_gate(monkeypatch, tmp_path, event, response_for_url, expected_run_id="9
     monkeypatch.setenv("GITHUB_OUTPUT", str(run_id_output_path))
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary_path))
     monkeypatch.setenv("GITHUB_API_URL", "https://api.github.com")
-    monkeypatch.setenv("GITHUB_REPOSITORY", REPOSITORY)
+    monkeypatch.setenv("GITHUB_REPOSITORY", repository)
     monkeypatch.setenv("GH_TOKEN", "offline-test-token")
     monkeypatch.setenv("EXPECTED_RUN_ID", expected_run_id)
     monkeypatch.setenv("ACTUAL_RUN_ID", str(event["workflow_run"].get("id", "")))
@@ -270,57 +291,305 @@ def _run_prepare(monkeypatch, tmp_path, final_sha, pre_ai_sha=None, payload_avai
     }
 
 
-def test_fork_pr_is_resolved_when_workflow_run_pull_requests_is_empty(
+def _gate_url_parts(run_id=9001, head_sha=HEAD_SHA, pr_number=PR_NUMBER):
+    return {
+        "jobs": f"/actions/runs/{run_id}/jobs?",
+        "association": f"/commits/{head_sha}/pulls?",
+        "pr": f"/pulls/{pr_number}",
+    }
+
+
+def test_matching_workflow_run_pull_request_is_used_and_refetched(
     monkeypatch,
     tmp_path,
 ):
-    association_url_part = f"/commits/{HEAD_SHA}/pulls?"
+    parts = _gate_url_parts()
 
     def response_for_url(url):
-        if "/actions/runs/9001/jobs?" in url:
+        if parts["jobs"] in url:
             return _jobs_response()
-        if association_url_part in url:
-            return [_pr_candidate()]
+        if url.endswith(parts["pr"]):
+            return _pr_candidate()
         raise AssertionError(f"Unexpected API request: {url}")
 
     result = _run_gate(
         monkeypatch,
         tmp_path,
-        _event([]),
+        _event([_pr_candidate()]),
         response_for_url,
     )
 
-    assert "passed=true" in result["run_id_output"]
     assert "passed=true" in result["output"]
     assert f"pr_number={PR_NUMBER}" in result["output"]
     assert f"expected_head_sha={HEAD_SHA}" in result["output"]
-    assert any(association_url_part in url for url in result["calls"])
+    assert any(url.endswith(parts["pr"]) for url in result["calls"])
+    assert not any(parts["association"] in url for url in result["calls"])
+    assert not any("/files?" in url for url in result["calls"])
+
+
+def test_empty_workflow_run_pull_requests_falls_back_to_commit_lookup(
+    monkeypatch,
+    tmp_path,
+):
+    parts = _gate_url_parts()
+
+    def response_for_url(url):
+        if parts["jobs"] in url:
+            return _jobs_response()
+        if parts["association"] in url:
+            return [_pr_candidate()]
+        if url.endswith(parts["pr"]):
+            return _pr_candidate()
+        raise AssertionError(f"Unexpected API request: {url}")
+
+    result = _run_gate(monkeypatch, tmp_path, _event([]), response_for_url)
+
+    assert "passed=true" in result["output"]
+    assert f"pr_number={PR_NUMBER}" in result["output"]
+    assert any(parts["association"] in url for url in result["calls"])
+    assert any(url.endswith(parts["pr"]) for url in result["calls"])
+
+
+def test_missing_workflow_run_pull_requests_falls_back_to_commit_lookup(
+    monkeypatch,
+    tmp_path,
+):
+    parts = _gate_url_parts()
+
+    def response_for_url(url):
+        if parts["jobs"] in url:
+            return _jobs_response()
+        if parts["association"] in url:
+            return [_pr_candidate()]
+        if url.endswith(parts["pr"]):
+            return _pr_candidate()
+        raise AssertionError(f"Unexpected API request: {url}")
+
+    event = _event(include_pull_requests=False)
+    result = _run_gate(monkeypatch, tmp_path, event, response_for_url)
+
+    assert "passed=true" in result["output"]
+    assert any(parts["association"] in url for url in result["calls"])
+
+
+@pytest.mark.parametrize(
+    "event_candidate",
+    [
+        _pr_candidate(head_sha="b" * 40),
+        _pr_candidate(base_repository="another/repository"),
+        {"number": PR_NUMBER, "head": {"sha": HEAD_SHA}},
+    ],
+)
+def test_incomplete_or_nonmatching_event_metadata_falls_back(
+    monkeypatch,
+    tmp_path,
+    event_candidate,
+):
+    parts = _gate_url_parts()
+
+    def response_for_url(url):
+        if parts["jobs"] in url:
+            return _jobs_response()
+        if parts["association"] in url:
+            return [_pr_candidate()]
+        if url.endswith(parts["pr"]):
+            return _pr_candidate()
+        raise AssertionError(f"Unexpected API request: {url}")
+
+    result = _run_gate(
+        monkeypatch,
+        tmp_path,
+        _event([event_candidate]),
+        response_for_url,
+    )
+
+    assert "passed=true" in result["output"]
+    assert any(parts["association"] in url for url in result["calls"])
+    assert f"pr_number={PR_NUMBER}" in result["output"]
 
 
 def test_multiple_matching_pr_candidates_fail_closed(monkeypatch, tmp_path):
-    association_url_part = f"/commits/{HEAD_SHA}/pulls?"
+    parts = _gate_url_parts()
 
     def response_for_url(url):
-        if "/actions/runs/9001/jobs?" in url:
+        if parts["jobs"] in url:
             return _jobs_response()
-        if association_url_part in url:
+        if parts["association"] in url:
             return [
                 _pr_candidate(number=PR_NUMBER),
                 _pr_candidate(number=PR_NUMBER + 1),
             ]
+        raise AssertionError(f"PR detail or diff retrieval must not occur: {url}")
+
+    result = _run_gate(monkeypatch, tmp_path, _event([]), response_for_url)
+
+    assert "passed=false" in result["output"]
+    assert "passed=true" not in result["output"]
+    assert "single trustworthy pull request" in result["summary"]
+    assert not any("/pulls/" in url for url in result["calls"])
+    assert not any("/files?" in url for url in result["calls"])
+
+
+def test_no_matching_pr_candidate_fails_closed(monkeypatch, tmp_path):
+    parts = _gate_url_parts()
+
+    def response_for_url(url):
+        if parts["jobs"] in url:
+            return _jobs_response()
+        if parts["association"] in url:
+            return []
+        raise AssertionError(f"PR detail or diff retrieval must not occur: {url}")
+
+    result = _run_gate(monkeypatch, tmp_path, _event([]), response_for_url)
+
+    assert "passed=false" in result["output"]
+    assert "single trustworthy pull request" in result["summary"]
+    assert not any("/pulls/" in url for url in result["calls"])
+    assert not any("/files?" in url for url in result["calls"])
+
+
+def test_fallback_candidate_with_different_head_sha_fails_closed(
+    monkeypatch,
+    tmp_path,
+):
+    parts = _gate_url_parts()
+
+    def response_for_url(url):
+        if parts["jobs"] in url:
+            return _jobs_response()
+        if parts["association"] in url:
+            return [_pr_candidate(head_sha="b" * 40)]
+        raise AssertionError(f"PR detail or diff retrieval must not occur: {url}")
+
+    result = _run_gate(monkeypatch, tmp_path, _event([]), response_for_url)
+
+    assert "passed=false" in result["output"]
+    assert not any("/pulls/" in url for url in result["calls"])
+    assert not any("/files?" in url for url in result["calls"])
+
+
+def test_fallback_candidate_with_different_base_repository_fails_closed(
+    monkeypatch,
+    tmp_path,
+):
+    parts = _gate_url_parts()
+
+    def response_for_url(url):
+        if parts["jobs"] in url:
+            return _jobs_response()
+        if parts["association"] in url:
+            return [_pr_candidate(base_repository="another/repository")]
+        raise AssertionError(f"PR detail or diff retrieval must not occur: {url}")
+
+    result = _run_gate(monkeypatch, tmp_path, _event([]), response_for_url)
+
+    assert "passed=false" in result["output"]
+    assert not any("/pulls/" in url for url in result["calls"])
+    assert not any("/files?" in url for url in result["calls"])
+
+
+@pytest.mark.parametrize(
+    "refetched_pr",
+    [
+        _pr_candidate(number=PR_NUMBER + 1),
+        _pr_candidate(head_sha="b" * 40),
+        _pr_candidate(base_repository="another/repository"),
+    ],
+)
+def test_refetched_pr_must_still_match_selected_number_sha_and_base(
+    monkeypatch,
+    tmp_path,
+    refetched_pr,
+):
+    parts = _gate_url_parts()
+
+    def response_for_url(url):
+        if parts["jobs"] in url:
+            return _jobs_response()
+        if url.endswith(parts["pr"]):
+            return refetched_pr
         raise AssertionError(f"Unexpected API request: {url}")
 
     result = _run_gate(
         monkeypatch,
         tmp_path,
-        _event([]),
+        _event([_pr_candidate()]),
         response_for_url,
     )
 
     assert "passed=false" in result["output"]
-    assert "passed=true" not in result["output"]
-    assert "single trustworthy pull request" in result["summary"]
+    assert "re-fetched pull request" in result["summary"]
     assert not any("/files?" in url for url in result["calls"])
+
+
+def test_pr_16_live_test_run_fixture_resolves_exact_head_sha_offline(
+    monkeypatch,
+    tmp_path,
+):
+    live_run_id = 51542641652
+    live_head_sha = "f5db025af3b585874ec51e0401128c7c306926d3"
+    live_pr_number = 16
+    live_repository = "krm7sn-dot/zaqora-gold-bot"
+    association_url_part = f"/commits/{live_head_sha}/pulls?"
+    jobs_url_part = f"/actions/runs/{live_run_id}/jobs?"
+    pr_url = (
+        f"https://api.github.com/repos/{live_repository}/pulls/{live_pr_number}"
+    )
+    live_pr = _pr_candidate(
+        number=live_pr_number,
+        head_sha=live_head_sha,
+        base_repository=live_repository,
+    )
+
+    def response_for_url(url):
+        if jobs_url_part in url:
+            return _jobs_response()
+        if association_url_part in url:
+            return [live_pr]
+        if url == pr_url:
+            return live_pr
+        raise AssertionError(f"Unexpected API request: {url}")
+
+    result = _run_gate(
+        monkeypatch,
+        tmp_path,
+        _event(
+            [],
+            run_id=live_run_id,
+            head_sha=live_head_sha,
+            repository=live_repository,
+        ),
+        response_for_url,
+        expected_run_id=str(live_run_id),
+        repository=live_repository,
+    )
+
+    assert "passed=true" in result["run_id_output"]
+    assert "passed=true" in result["output"]
+    assert f"pr_number={live_pr_number}" in result["output"]
+    assert f"expected_head_sha={live_head_sha}" in result["output"]
+    assert any(association_url_part in url for url in result["calls"])
+    assert pr_url in result["calls"]
+
+
+def test_failed_pr_association_never_allows_fetch_or_gemini_step():
+    workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
+    gitleaks_start = workflow.index(
+        "      - name: Verify Tests run and Gitleaks gate"
+    )
+    fetch_start = workflow.index(
+        "      - name: Fetch and sanitize PR changes"
+    )
+    gitleaks_step = workflow[gitleaks_start:fetch_start]
+    fetch_step = workflow[fetch_start:]
+
+    assert "call_gemini_review(" not in gitleaks_step
+    assert "GEMINI_REVIEWER_API_KEY" not in gitleaks_step
+    assert (
+        "if: steps.run-id-gate.outputs.passed == 'true' "
+        "&& steps.gitleaks-gate.outputs.passed == 'true'"
+    ) in fetch_step
+    assert 'stream.write("passed=false\\n")' in gitleaks_step
 
 
 def test_changed_head_sha_after_file_pagination_blocks_payload(
@@ -475,6 +744,9 @@ def test_live_review_run_id_gate_contract():
     assert 'job.get("name") == "secret-scan"' in gitleaks_step
     assert 'step.get("name") == "Gitleaks"' in gitleaks_step
     assert "candidate_matches(" in gitleaks_step
+    assert "expected_head_sha = run.get(\"head_sha\")" in gitleaks_step
+    assert "expected_number=selected_pr_number" in gitleaks_step
+    assert "workflow_run.head_sha" in gitleaks_step
     assert "STALE_PR_HEAD" in fetch_step
     assert "verify_pr_snapshot(final_pr, expected_sha, repository)" in fetch_step
     assert (

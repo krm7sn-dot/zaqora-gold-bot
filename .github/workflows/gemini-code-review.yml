@@ -116,19 +116,30 @@ jobs:
 
               return json.loads(raw)
 
-          def candidate_matches(candidate, expected_sha, repository):
+          def candidate_matches(
+              candidate,
+              expected_sha,
+              repository,
+              expected_number=None,
+          ):
               if not isinstance(candidate, dict):
                   return False
 
               number = candidate.get("number")
-              head = candidate.get("head") or {}
-              base = candidate.get("base") or {}
-              base_repo = base.get("repo") or {}
-              actual_sha = head.get("sha")
+              head = candidate.get("head")
+              base = candidate.get("base")
+              if not isinstance(head, dict) or not isinstance(base, dict):
+                  return False
 
+              base_repo = base.get("repo")
+              if not isinstance(base_repo, dict):
+                  return False
+
+              actual_sha = head.get("sha")
               return (
                   type(number) is int
                   and number > 0
+                  and (expected_number is None or number == expected_number)
                   and isinstance(actual_sha, str)
                   and actual_sha.lower() == expected_sha.lower()
                   and base_repo.get("full_name") == repository
@@ -209,21 +220,23 @@ jobs:
               ):
                   blocked("The Gitleaks step is missing, duplicated, or unsuccessful.")
 
-              # Prefer the PR association included in the workflow_run event.
-              # If it is empty, resolve the commit SHA using GitHub's
-              # read-only List pull requests associated with a commit API.
-              pull_requests = run.get("pull_requests")
-              if pull_requests is None:
-                  pull_requests = []
+              # workflow_run.head_sha is the immutable association key. Use the
+              # event's PR metadata only when it contains exactly one complete,
+              # matching candidate. Incomplete or mismatched event metadata falls
+              # back to GitHub's read-only commit-to-pull-request association API.
+              event_pull_requests = run.get("pull_requests")
+              selected_pr_number = None
 
-              if not isinstance(pull_requests, list):
-                  blocked("The workflow_run pull request metadata is invalid.")
-
-              if len(pull_requests) > 1:
-                  blocked("More than one pull request is associated with this workflow run.")
-
-              if len(pull_requests) == 1:
-                  candidates = pull_requests
+              if (
+                  isinstance(event_pull_requests, list)
+                  and len(event_pull_requests) == 1
+                  and candidate_matches(
+                      event_pull_requests[0],
+                      expected_head_sha,
+                      repository,
+                  )
+              ):
+                  selected_pr_number = event_pull_requests[0].get("number")
               else:
                   association_url = (
                       f"{api_url}/repos/{repository}/commits/"
@@ -234,13 +247,14 @@ jobs:
                   if not isinstance(associated_prs, list):
                       blocked("The commit-to-pull-request API response is invalid.")
 
-                  # A full page may be truncated. Do not guess or select from
-                  # an incomplete candidate set.
+                  # A full page may be truncated. Fail closed rather than
+                  # selecting from an incomplete association result set.
                   if len(associated_prs) >= 100:
                       blocked("The commit-to-pull-request candidate list may be incomplete.")
 
-                  candidates = [
-                      candidate for candidate in associated_prs
+                  matching_prs = [
+                      candidate
+                      for candidate in associated_prs
                       if candidate_matches(
                           candidate,
                           expected_head_sha,
@@ -248,18 +262,30 @@ jobs:
                       )
                   ]
 
-              if len(candidates) != 1:
-                  blocked("A single trustworthy pull request could not be identified.")
+                  if len(matching_prs) != 1:
+                      blocked("A single trustworthy pull request could not be identified.")
 
-              selected_pr = candidates[0]
+                  selected_pr_number = matching_prs[0].get("number")
+
+              if type(selected_pr_number) is not int or selected_pr_number <= 0:
+                  blocked("The selected pull request number is invalid.")
+
+              # Re-fetch the selected PR by number. Event/association metadata is
+              # only a candidate; the current PR snapshot must independently match
+              # the immutable workflow_run.head_sha and this base repository.
+              selected_pr_url = (
+                  f"{api_url}/repos/{repository}/pulls/{selected_pr_number}"
+              )
+              selected_pr = api_get(selected_pr_url)
               if not candidate_matches(
                   selected_pr,
                   expected_head_sha,
                   repository,
+                  expected_number=selected_pr_number,
               ):
-                  blocked("The selected pull request does not match the CI head SHA and base repository.")
+                  blocked("The re-fetched pull request no longer matches the CI head SHA and base repository.")
 
-              pr_number = selected_pr.get("number")
+              pr_number = selected_pr_number
 
               with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as stream:
                   stream.write("passed=true\n")
